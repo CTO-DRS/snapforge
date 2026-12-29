@@ -1,0 +1,251 @@
+"""Gallery: browse screenshots & recordings with thumbnails and actions."""
+import os
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal, QObject, QSize
+from PySide6.QtGui import QImage, QPixmap, QAction, QIcon
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+                               QListWidget, QListWidgetItem, QComboBox,
+                               QLineEdit, QPushButton, QMenu, QMessageBox,
+                               QInputDialog, QApplication)
+
+from app import APP_NAME
+from app.utils import paths
+from app.utils.tools import format_size, copy_pixmap_to_clipboard
+from app.ui.theme import icon
+
+IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+VID_EXTS = {".mp4", ".mkv", ".webm"}
+
+
+class _LoaderSignals(QObject):
+    thumb = Signal(str, QImage)
+
+
+class _ThumbLoader(threading.Thread):
+    def __init__(self, paths_list, signals):
+        super().__init__(daemon=True)
+        self.paths_list = paths_list
+        self.signals = signals
+        self.stop_flag = False
+
+    def run(self):
+        import cv2
+        for path in self.paths_list:
+            if self.stop_flag:
+                return
+            img = None
+            ext = Path(path).suffix.lower()
+            try:
+                if ext in IMG_EXTS:
+                    from PIL import Image
+                    im = Image.open(path)
+                    im.thumbnail((160, 160))
+                    img = QImage(im.tobytes(), im.width, im.height,
+                                 im.width * (len(im.getbands())),
+                                 QImage.Format.Format_RGB888
+                                 if im.mode == "RGB" else QImage.Format.Format_RGBA8888)
+                elif ext in VID_EXTS:
+                    cap = cv2.VideoCapture(path)
+                    ok, frame = cap.read()
+                    cap.release()
+                    if ok:
+                        h, w, ch = frame.shape
+                        img = QImage(frame.data, w, h, ch * w,
+                                     QImage.Format.Format_BGR888).copy()
+            except Exception:
+                img = None
+            if img is not None and not img.isNull():
+                try:
+                    self.signals.thumb.emit(path, img)
+                except RuntimeError:
+                    return  # page was destroyed while loading
+
+
+class GalleryPage(QWidget):
+    def __init__(self, open_image_cb=None, open_video_cb=None):
+        super().__init__()
+        self.open_image_cb = open_image_cb
+        self.open_video_cb = open_video_cb
+        self._loader = None
+        self._loader_signals = None
+        self._files = []
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        top = QHBoxLayout()
+        title = QLabel("Gallery")
+        title.setObjectName("heroTitle")
+        top.addWidget(title)
+        top.addStretch(1)
+        self.filter = QComboBox()
+        self.filter.addItems(["All", "Screenshots", "Recordings", "Exports"])
+        self.filter.currentIndexChanged.connect(self.refresh)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search…")
+        self.search.setFixedWidth(200)
+        self.search.textChanged.connect(self.refresh)
+        self.refresh_btn = QPushButton(icon("md.refresh"), "Refresh")
+        self.refresh_btn.clicked.connect(self.refresh)
+        self.folder_btn = QPushButton(icon("md.folder_open"), "Open folder")
+        self.folder_btn.clicked.connect(self._open_folder)
+        for w in (self.filter, self.search, self.refresh_btn, self.folder_btn):
+            top.addWidget(w)
+        lay.addLayout(top)
+
+        self.list = QListWidget()
+        self.list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.list.setIconSize(QSize(140, 100))
+        self.list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.list.setSpacing(10)
+        self.list.setWordWrap(True)
+        self.list.itemDoubleClicked.connect(self._open_item)
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._menu)
+        lay.addWidget(self.list, 1)
+
+        self.status = QLabel("")
+        self.status.setObjectName("muted")
+        lay.addWidget(self.status)
+
+    # ---------- loading ----------
+    def refresh(self):
+        if self._loader is not None:
+            self._loader.stop_flag = True
+            self._loader = None
+        roots = {"All": [paths.screenshots_dir(), paths.recordings_dir(),
+                         paths.exports_dir()],
+                 "Screenshots": [paths.screenshots_dir()],
+                 "Recordings": [paths.recordings_dir()],
+                 "Exports": [paths.exports_dir()]}[self.filter.currentText()]
+        q = self.search.text().strip().lower()
+        files = []
+        for root in roots:
+            if not root.exists():
+                continue
+            for f in sorted(root.iterdir(), key=lambda p: p.stat().st_mtime,
+                            reverse=True):
+                if f.suffix.lower() in IMG_EXTS | VID_EXTS:
+                    if q and q not in f.name.lower():
+                        continue
+                    files.append(f)
+        self._files = files
+        self.list.clear()
+        for f in files[:400]:
+            it = QListWidgetItem(icon("md.insert_drive_file"), f.name)
+            it.setData(Qt.ItemDataRole.UserRole, str(f))
+            it.setToolTip(f"{f.name}\n{format_size(self._size(f))}")
+            self.list.addItem(it)
+        self.status.setText(f"{len(files)} files")
+        if files:
+            self._loader_signals = _LoaderSignals()
+            self._loader_signals.thumb.connect(self._set_thumb)
+            self._loader = _ThumbLoader([str(f) for f in files[:120]],
+                                        self._loader_signals)
+            self._loader.start()
+
+    def _size(self, f: Path) -> int:
+        try:
+            return f.stat().st_size
+        except OSError:
+            return 0
+
+    def _set_thumb(self, path, img: QImage):
+        for it in self.list.findItems(Path(path).name, Qt.MatchExactly):
+            pm = QPixmap.fromImage(img)
+            if pm.width() > 140 or pm.height() > 100:
+                pm = pm.scaled(140, 100, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            it.setIcon(QIcon(pm))
+
+    # ---------- actions ----------
+    def _current_path(self):
+        it = self.list.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if it else None
+
+    def _open_item(self, item):
+        path = item.data(Qt.ItemDataRole.UserRole)
+        ext = Path(path).suffix.lower()
+        if ext in IMG_EXTS and self.open_image_cb:
+            self.open_image_cb(path)
+        elif ext in VID_EXTS and self.open_video_cb:
+            self.open_video_cb(path)
+        else:
+            from app.utils.tools import open_path
+            open_path(path)
+
+    def _menu(self, pos):
+        path = self._current_path()
+        if not path:
+            return
+        menu = QMenu(self)
+        ext = Path(path).suffix.lower()
+        a_open = menu.addAction(icon("md.open_in_new"), "Open")
+        if ext in IMG_EXTS and self.open_image_cb:
+            a_edit = menu.addAction(icon("md.edit"), "Edit in editor")
+        if ext in VID_EXTS and self.open_video_cb:
+            a_vedit = menu.addAction(icon("md.videocam"), "Open in video editor")
+        if ext in IMG_EXTS:
+            a_copy = menu.addAction(icon("md.content_copy"), "Copy image")
+        a_reveal = menu.addAction(icon("md.folder"), "Reveal in folder")
+        a_rename = menu.addAction(icon("md.edit"), "Rename")
+        a_cpath = menu.addAction(icon("md.link"), "Copy path")
+        menu.addSeparator()
+        a_del = menu.addAction(icon("md.delete"), "Delete")
+        chosen = menu.exec(self.list.mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen == a_open:
+            from app.utils.tools import open_path
+            open_path(path)
+        elif chosen.name == "Edit in editor":
+            self.open_image_cb(path)
+        elif chosen.name == "Open in video editor":
+            self.open_video_cb(path)
+        elif chosen.name == "Copy image":
+            from app.utils.tools import load_pixmap
+            pm = load_pixmap(path)
+            if pm:
+                copy_pixmap_to_clipboard(pm)
+        elif chosen.name == "Reveal in folder":
+            from app.utils.tools import reveal_in_explorer
+            reveal_in_explorer(path)
+        elif chosen.name == "Copy path":
+            QApplication.clipboard().setText(path)
+        elif chosen.name == "Rename":
+            self._rename(path)
+        elif chosen.name == "Delete":
+            self._delete(path)
+
+    def _rename(self, path):
+        old = Path(path)
+        name, ok = QInputDialog.getText(self, "Rename", "New name:",
+                                        text=old.name)
+        if ok and name and name != old.name:
+            try:
+                new = old.with_name(name)
+                old.rename(new)
+                self.refresh()
+            except Exception as ex:
+                QMessageBox.warning(self, APP_NAME, f"Rename failed:\n{ex}")
+
+    def _delete(self, path):
+        r = QMessageBox.question(
+            self, APP_NAME, f"Delete {Path(path).name}?",
+            QMessageBox.Yes | QMessageBox.No)
+        if r == QMessageBox.Yes:
+            try:
+                os.unlink(path)
+                self.refresh()
+            except Exception as ex:
+                QMessageBox.warning(self, APP_NAME, f"Delete failed:\n{ex}")
+
+    def _open_folder(self):
+        from app.utils.tools import open_path
+        open_path(paths.save_dir())
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.refresh()

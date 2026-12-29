@@ -1,0 +1,222 @@
+"""Headless smoke test: imports, UI construction, editor pipeline,
+recorder pipeline (fake grabber + wav), ffmpeg mux, video editor ops.
+Run with QT_QPA_PLATFORM=offscreen."""
+import os
+import sys
+import wave
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("XDG_RUNTIME_DIR", "/tmp/xdg")
+Path("/tmp/xdg").mkdir(exist_ok=True)
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import numpy as np
+
+failures = []
+
+
+def check(name, fn):
+    try:
+        fn()
+        print(f"  ✓ {name}")
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        failures.append((name, e))
+        print(f"  ✗ {name}: {e}")
+
+
+def main():
+    print("== imports ==")
+    check("core modules", lambda: (
+        __import__("app.core.capture"),
+        __import__("app.core.recorder"),
+        __import__("app.core.hotkeys"),
+        __import__("app.core.windows_api"),
+        __import__("app.utils.tools"),
+        __import__("app.utils.settings"),
+        __import__("app.utils.paths")))
+    check("ffmpeg available", lambda: (
+        None if __import__("app.utils.tools", fromlist=["ffmpeg_exe"]).ffmpeg_exe()
+        else (_ for _ in ()).throw(RuntimeError("no ffmpeg"))))
+
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv)
+    from app.ui.theme import apply_theme
+    apply_theme(app, "dark")
+
+    print("== UI construction ==")
+    from app.ui.main_window import MainWindow
+    win = MainWindow()
+    win.resize(1000, 600)
+    app.processEvents()
+    for i in range(4):
+        win.sidebar.setCurrentRow(i)
+        app.processEvents()
+
+    print("== editor pipeline ==")
+    os.makedirs("/tmp/render", exist_ok=True)
+    from PySide6.QtGui import QImage, QColor
+    from app.ui.editor import EditorWindow
+    test_img = QImage(640, 400, QImage.Format.Format_ARGB32)
+    test_img.fill(QColor("#204060"))
+    ed = EditorWindow(test_img)
+    ed.canvas._commit({"t": "pen", "pts": [(10, 10), (100, 80), (200, 60)],
+                       "c": "#ff0000", "w": 4})
+    ed.canvas._commit({"t": "arrow", "p1": (10, 300), "p2": (200, 350),
+                       "c": "#ffffff", "w": 3})
+    ed.canvas._commit({"t": "rect", "r": (50, 50, 200, 120), "c": "#22c3ae",
+                       "w": 3, "f": True})
+    ed.canvas._commit({"t": "text", "p": (300, 40), "s": "مرحبا SnapForge",
+                       "c": "#ffb020", "size": 24})
+    ed.canvas._commit({"t": "num", "p": (320, 200), "n": 1, "c": "#ff4d5e"})
+    ed.canvas._commit({"t": "blur", "r": (350, 250, 120, 80)})
+    ed.canvas._commit({"t": "marker", "pts": [(30, 380), (300, 380)],
+                       "c": "#ffb020", "w": 4})
+    out = ed.canvas.export_image()
+    assert out is not None and not out.isNull() and out.width() == 640, "export failed"
+    ok = out.save("/tmp/render/editor_export.png", "PNG")
+    assert ok, "editor save failed"
+    ed.canvas.undo()
+    assert len(ed.canvas.annos) == 6, "undo failed"
+    ed.canvas.redo()
+    assert len(ed.canvas.annos) == 7, "redo failed"
+    ed.canvas.crop_rect = __import__("PySide6.QtCore", fromlist=["QRect"]).QRect(40, 40, 400, 300)
+    ed.canvas.apply_crop()
+    assert ed.canvas.base.width() == 400, "crop failed"
+    app.processEvents()
+    ed.close()
+
+    print("== recorder pipeline (fake grabber) ==")
+    from app.core import recorder as rec_mod
+    from app.utils import paths as pth
+
+    # fake mss so we don't need a real display
+    class FakeSct:
+        def grab(self, region):
+            w, h = region["width"], region["height"]
+            t = np.tile(np.linspace(0, 255, w, dtype=np.uint8), (h, 1))
+            arr = np.zeros((h, w, 4), dtype=np.uint8)
+            arr[:, :, 0] = t
+            arr[:, :, 1] = 80
+            arr[:, :, 2] = 200
+            arr[:, :, 3] = 255
+            return arr
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class FakeMss:
+        def __init__(self):
+            pass
+
+        def __enter__(self):
+            return FakeSct()
+
+        def __exit__(self, *a):
+            return False
+
+    import mss as mss_mod
+    import app.core.recorder as R
+
+    # make a fake module so `import mss` inside the recorder picks it up
+    class FakeMssModule:
+        @staticmethod
+        def mss():
+            return FakeMss()
+
+    sys.modules["mss"] = FakeMssModule()
+
+    # make a wav "audio segment" the finalize stage can pick up
+    import time as _time
+    basename = f"testrec_{int(_time.time())}"
+    wav_path = pth.tmp_dir() / f"{basename}_mic_seg0_{int(_time.time())}.wav"
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(44100)
+        frames = int(44100 * 1.5) * 2
+        wf.writeframes(np.zeros(frames, dtype=np.int16).tobytes())
+
+    cfg = R.RecorderConfig(
+        region={"left": 0, "top": 0, "width": 320, "height": 240},
+        fps=15, audio="none", quality="medium", cursor_marker=False,
+        out_dir=pth.recordings_dir(), basename=basename)
+    r = R.Recorder()
+    result_holder = {}
+
+    def on_fin(res):
+        result_holder["res"] = res
+
+    r.finished.connect(on_fin)
+    assert r.start(cfg)
+    _time.sleep(1.2)
+    r.stop()
+    for _ in range(200):
+        app.processEvents()
+        if "res" in result_holder:
+            break
+        _time.sleep(0.05)
+    assert "res" in result_holder, "finalize never finished"
+    res = result_holder["res"]
+    assert res.ok, f"record failed: {res.error}"
+    assert Path(res.path).exists() and Path(res.path).stat().st_size > 1000, "no output file"
+    import cv2
+    cap = cv2.VideoCapture(res.path)
+    n = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    fps_o = cap.get(cv2.CAP_PROP_FPS)
+    w_o = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+    cap.release()
+    assert n > 5 and abs(fps_o - 15) < 1 and w_o == 320, f"bad video: {n} frames {fps_o} fps"
+    print(f"    -> recorded {res.path} ({n:.0f} frames @ {fps_o:.0f}fps)")
+
+    print("== video editor helpers ==")
+    from app.utils.tools import video_info, run_ffmpeg, ffmpeg_exe
+    info = video_info(res.path)
+    assert info and info[1] == 320, "video_info failed"
+    ff = ffmpeg_exe()
+    trimmed = "/tmp/render/trimmed.mp4"
+    os.makedirs("/tmp/render", exist_ok=True)
+    ok, err = run_ffmpeg(["-ss", "0.2", "-i", res.path, "-t", "0.5",
+                          "-c:v", "libx264", "-crf", "20", "-c:a", "aac",
+                          "-movflags", "+faststart", trimmed])
+    assert ok, f"trim failed: {err[-300:]}"
+    assert Path(trimmed).exists() and Path(trimmed).stat().st_size > 500
+    gif_out = "/tmp/render/out.gif"
+    ok, err = run_ffmpeg(["-i", res.path, "-vf",
+                          "fps=10,scale=320:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse",
+                          "-loop", "0", gif_out])
+    assert ok, f"gif failed: {err[-300:]}"
+    assert Path(gif_out).stat().st_size > 1000, "gif empty"
+
+    print("== settings roundtrip ==")
+    from app.utils.settings import get_settings
+    s = get_settings()
+    s.set("img_format", "jpg")
+    assert s.get("img_format") == "jpg"
+    s.set("img_format", "png")
+
+    print("== region overlay logic (no display) ==")
+    from app.ui import region_overlay
+    check("overlay imports + session math", lambda: (
+        None if region_overlay.SelectionSession("region") is not None
+        else RuntimeError()))
+
+    print()
+    if failures:
+        print(f"FAILED: {len(failures)} checks:")
+        for name, e in failures:
+            print(f"  - {name}: {e}")
+        return 1
+    print("ALL SMOKE TESTS PASSED ✓")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,812 @@
+"""Image editor: annotate (pen, marker, shapes, arrows, text, step numbers),
+blur/pixelate regions, crop, rotate/flip/resize, zoom, undo/redo, export."""
+import copy
+import math
+
+import cv2
+import numpy as np
+from PySide6.QtCore import Qt, QRect, QRectF, QPointF, QSize, Signal
+from PySide6.QtGui import (QImage, QPixmap, QPainter, QColor, QPen, QFont,
+                           QPainterPath, QBrush, QTransform, QAction,
+                           QKeySequence, QIcon)
+from PySide6.QtWidgets import (QMainWindow, QGraphicsView, QGraphicsScene,
+                               QToolBar, QToolButton, QLabel, QSlider,
+                               QWidget, QHBoxLayout, QVBoxLayout, QColorDialog,
+                               QFileDialog, QMessageBox, QSizePolicy, QFrame,
+                               QApplication, QInputDialog)
+
+from app import APP_NAME
+from app.utils import paths
+from app.utils.settings import get_settings
+from app.utils.tools import copy_pixmap_to_clipboard, timestamp_str
+from app.ui.theme import icon, PALETTES
+
+
+TOOLS = [
+    ("pen", "md.create", "Pen — drag to draw"),
+    ("marker", "md.highlight", "Highlighter — translucent strokes"),
+    ("line", "md.show_chart", "Line"),
+    ("arrow", "md.arrow_forward", "Arrow"),
+    ("rect", "md.crop_square", "Rectangle"),
+    ("ellipse", "md.radio_button_unchecked", "Ellipse"),
+    ("text", "md.text_format", "Text — click to type, Esc to finish"),
+    ("num", "md.looks_one", "Step numbers — click to place"),
+    ("blur", "md.blur_on", "Blur region — drag a rectangle"),
+    ("pixel", "md.grid_on", "Pixelate region — drag a rectangle"),
+    ("crop", "md.crop_free", "Crop — drag a rectangle, then Apply"),
+]
+
+PRESET_COLORS = ["#ff4d5e", "#ffb020", "#22c3ae", "#3aa0ff", "#7c5cff",
+                 "#ffffff", "#101010"]
+
+
+class Canvas(QGraphicsView):
+    def __init__(self, window):
+        super().__init__()
+        self.win = window
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        self.setBackgroundBrush(QBrush(QColor(PALETTES[get_settings().get("theme")]["panel"])))
+        self.setDragMode(QGraphicsView.DragMode.NoDrag)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+        self.base: QImage | None = None
+        self.annos: list[dict] = []
+        self._undo: list = []
+        self._redo: list = []
+        self._blur_cache = None
+        self._pixel_cache = None
+        self._preview = []
+        self._drawing = None       # in-progress anno dict
+        self._start_pt = None
+        self._editing_text = None  # live QGraphicsTextItem
+        self.crop_rect: QRect | None = None
+        self._crop_btns = None
+
+    # ---------- model ----------
+    def set_base(self, img: QImage):
+        self.base = img
+        self.annos = []
+        self._undo.clear()
+        self._redo.clear()
+        self._invalidate_caches()
+        self.rebuild()
+        self.fit()
+
+    def is_dirty(self):
+        return bool(self.annos) or (self._undo or self._redo)
+
+    def push_undo(self):
+        self._undo.append((self.base.copy(), copy.deepcopy(self.annos)))
+        if len(self._undo) > 50:
+            self._undo.pop(0)
+        self._redo.clear()
+
+    def undo(self):
+        if not self._undo:
+            return
+        self._redo.append((self.base.copy(), copy.deepcopy(self.annos)))
+        self.base, self.annos = self._undo.pop()
+        self._invalidate_caches()
+        self.rebuild()
+
+    def redo(self):
+        if not self._redo:
+            return
+        self._undo.append((self.base.copy(), copy.deepcopy(self.annos)))
+        self.base, self.annos = self._redo.pop()
+        self._invalidate_caches()
+        self.rebuild()
+
+    def _invalidate_caches(self):
+        self._blur_cache = None
+        self._pixel_cache = None
+
+    def _processed(self, kind) -> QImage:
+        cache = self._blur_cache if kind == "blur" else self._pixel_cache
+        if cache is not None:
+            return cache
+        img = self.base.convertToFormat(QImage.Format.Format_BGR888)
+        h, w = img.height(), img.width()
+        arr = np.frombuffer(img.constBits(), np.uint8).reshape(h, img.bytesPerLine())
+        arr = np.ascontiguousarray(arr[:, : w * 3].reshape(h, w, 3))
+        if kind == "blur":
+            k = max(3, (min(w, h) // 60) * 2 + 1)
+            arr = cv2.GaussianBlur(arr, (k, k), 0)
+        else:
+            f = max(2, min(w, h) // 14)
+            small = cv2.resize(arr, (max(1, w // f), max(1, h // f)),
+                               interpolation=cv2.INTER_AREA)
+            arr = cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
+        out = QImage(arr.data, w, h, w * 3, QImage.Format.Format_BGR888)
+        cache = out.copy()
+        if kind == "blur":
+            self._blur_cache = cache
+        else:
+            self._pixel_cache = cache
+        return cache
+
+    # ---------- scene building ----------
+    def rebuild(self):
+        self._scene.clear()
+        self._preview = []
+        self._editing_text = None
+        self._crop_btns = None
+        if self.base is None:
+            return
+        pm_item = self._scene.addPixmap(QPixmap.fromImage(self.base))
+        pm_item.setZValue(0)
+        for a in self.annos:
+            for it in self._build_items(a):
+                it.setZValue(1)
+        if self.crop_rect is not None:
+            r = QRectF(self.crop_rect)
+            item = self._scene.addRect(r, QPen(QColor("#22c3ae"), 2, Qt.DashLine))
+            item.setZValue(2)
+            self._show_crop_buttons()
+        self._scene.setSceneRect(QRectF(0, 0, self.base.width(), self.base.height()))
+        self.win.sync_status()
+
+    def _build_items(self, a):
+        c = QColor(a.get("c", "#ff4d5e"))
+        w = a.get("w", 4)
+        t = a.get("t")
+        items = []
+        if t in ("pen", "marker"):
+            path = QPainterPath()
+            pts = a["pts"]
+            if pts:
+                path.moveTo(QPointF(*pts[0]))
+                for pt in pts[1:]:
+                    path.lineTo(QPointF(*pt))
+            pen = QPen(c, w if t == "pen" else w * 3)
+            pen.setCapStyle(Qt.RoundCap)
+            pen.setJoinStyle(Qt.RoundJoin)
+            if t == "marker":
+                col = QColor(c)
+                col.setAlpha(95)
+                pen.setColor(col)
+            items.append(self._scene.addPath(path, pen))
+        elif t == "line":
+            items.append(self._scene.addLine(
+                a["p1"][0], a["p1"][1], a["p2"][0], a["p2"][1], QPen(c, w)))
+        elif t == "arrow":
+            path = QPainterPath()
+            p1, p2 = QPointF(*a["p1"]), QPointF(*a["p2"])
+            path.moveTo(p1)
+            path.lineTo(p2)
+            ang = math.atan2(p2.y() - p1.y(), p2.x() - p1.x())
+            head = 12 + w * 2
+            for off in (2.6, -2.6):
+                hx = p2.x() - head * math.cos(ang - off)
+                hy = p2.y() - head * math.sin(ang - off)
+                path.moveTo(p2)
+                path.lineTo(QPointF(hx, hy))
+            items.append(self._scene.addPath(path, QPen(c, w)))
+        elif t == "rect":
+            r = QRectF(*a["r"])
+            item = self._scene.addRect(r, QPen(c, w))
+            if a.get("f"):
+                col = QColor(c)
+                col.setAlpha(70)
+                item.setBrush(QBrush(col))
+            items.append(item)
+        elif t == "ellipse":
+            r = QRectF(*a["r"])
+            item = self._scene.addEllipse(r, QPen(c, w))
+            if a.get("f"):
+                col = QColor(c)
+                col.setAlpha(70)
+                item.setBrush(QBrush(col))
+            items.append(item)
+        elif t == "text":
+            item = self._scene.addText(a["s"], self._text_font(a))
+            item.setDefaultTextColor(QColor(a["c"]))
+            item.setPos(QPointF(*a["p"]))
+            item.setTextInteractionFlags(Qt.NoTextInteraction)
+            items.append(item)
+        elif t == "num":
+            p = QPointF(*a["p"])
+            rad = 13
+            item = self._scene.addEllipse(
+                QRectF(p.x() - rad, p.y() - rad, rad * 2, rad * 2),
+                QPen(QColor("#ffffff"), 2), QBrush(QColor(a["c"])))
+            label = self._scene.addText(str(a["n"]),
+                                        QFont(self.font().family(), -1, QFont.Bold))
+            label.setFont(self._num_font())
+            label.setDefaultTextColor(QColor("#ffffff"))
+            br = label.boundingRect()
+            label.setPos(p.x() - br.width() / 2, p.y() - br.height() / 2)
+            items.extend([item, label])
+        elif t in ("blur", "pixel"):
+            r = QRect(*[int(v) for v in a["r"]])
+            src = self._processed(t)
+            r2 = r.intersected(QRect(0, 0, src.width(), src.height()))
+            if not r2.isEmpty():
+                item = self._scene.addPixmap(QPixmap.fromImage(src.copy(r2)))
+                item.setPos(r2.x(), r2.y())
+                items.append(item)
+        return items
+
+    def _text_font(self, a):
+        f = QFont(self.font().family())
+        f.setPixelSize(a.get("size", 24))
+        return f
+
+    def _num_font(self):
+        f = QFont(self.font().family())
+        f.setPixelSize(15)
+        f.setBold(True)
+        return f
+
+    # ---------- interaction ----------
+    def _scene_pos(self, e) -> QPointF:
+        p = self.mapToScene(e.position().toPoint())
+        if self.base is not None:
+            p.setX(min(max(0, p.x()), self.base.width() - 1))
+            p.setY(min(max(0, p.y()), self.base.height() - 1))
+        return p
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.LeftButton or self.base is None:
+            super().mousePressEvent(e)
+            return
+        tool = self.win.tool
+        p = self._scene_pos(e)
+        if self._editing_text is not None:
+            self._finalize_text()
+        if tool in ("pen", "marker"):
+            self._drawing = {"t": tool, "pts": [(p.x(), p.y())],
+                             "c": self.win.color.name(), "w": self.win.size}
+        elif tool in ("line", "arrow", "rect", "ellipse", "blur", "pixel"):
+            self._drawing = {"t": tool, "p1": (p.x(), p.y()),
+                             "c": self.win.color.name(), "w": self.win.size}
+            self._start_pt = p
+        elif tool == "text":
+            self._start_text(p)
+        elif tool == "num":
+            n = sum(1 for a in self.annos if a["t"] == "num") + 1
+            self._commit({"t": "num", "p": (p.x(), p.y()), "n": n,
+                          "c": self.win.color.name()})
+        elif tool == "crop":
+            self.crop_rect = QRect(p.toPoint(), p.toPoint())
+            self.rebuild()
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._drawing and self.base is not None:
+            p = self._scene_pos(e)
+            t = self._drawing["t"]
+            if t in ("pen", "marker"):
+                self._drawing["pts"].append((p.x(), p.y()))
+                self._draw_preview(self._drawing)
+            elif t in ("line", "arrow"):
+                self._drawing["p2"] = (p.x(), p.y())
+                self._draw_preview(self._drawing)
+            elif t in ("rect", "ellipse", "blur", "pixel"):
+                r = QRectF(self._start_pt, p).normalized()
+                self._drawing["r"] = (r.x(), r.y(), r.width(), r.height())
+                self._draw_preview(self._drawing)
+            elif t == "crop":
+                self.crop_rect = QRect(self._start_pt.toPoint(), p.toPoint()).normalized()
+                self.rebuild()
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._drawing and e.button() == Qt.LeftButton:
+            d = self._drawing
+            self._drawing = None
+            self._clear_preview()
+            t = d["t"]
+            if t in ("pen", "marker"):
+                if len(d["pts"]) >= 2:
+                    self._commit(d)
+            elif t in ("line", "arrow"):
+                if "p2" in d and QPointF(*d["p1"]) != QPointF(*d["p2"]):
+                    self._commit(d)
+            elif t in ("rect", "ellipse"):
+                if "r" in d and d["r"][2] >= 4 and d["r"][3] >= 4:
+                    self._commit(d)
+            elif t in ("blur", "pixel"):
+                if "r" in d and d["r"][2] >= 6 and d["r"][3] >= 6:
+                    self._commit(d)
+        super().mouseReleaseEvent(e)
+
+    def _draw_preview(self, d):
+        self._clear_preview()
+        for it in self._build_items(d):
+            it.setZValue(2)
+            it.setOpacity(0.9)
+            self._preview.append(it)
+
+    def _clear_preview(self):
+        for it in self._preview:
+            self._scene.removeItem(it)
+        self._preview = []
+
+    def _commit(self, anno: dict):
+        self.push_undo()
+        self.annos.append(anno)
+        self.rebuild()
+
+    # ---------- text editing ----------
+    def _start_text(self, p: QPointF):
+        a = {"t": "text", "p": (p.x(), p.y()), "s": "",
+             "c": self.win.color.name(), "size": max(16, self.win.size * 4)}
+        item = self._scene.addText("", self._text_font(a))
+        item.setDefaultTextColor(QColor(a["c"]))
+        item.setPos(QPointF(*a["p"]))
+        item.setTextInteractionFlags(Qt.TextEditorInteraction)
+        item.setFocus()
+        item.setZValue(2)
+        self._editing_text = (item, a)
+
+    def _finalize_text(self):
+        if self._editing_text is None:
+            return
+        item, a = self._editing_text
+        txt = item.toPlainText().strip()
+        self._editing_text = None
+        if txt:
+            a["s"] = txt
+            self._commit(a)
+        else:
+            self._scene.removeItem(item)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and self._editing_text is not None:
+            self._finalize_text()
+            return
+        super().keyPressEvent(e)
+
+    # ---------- crop ----------
+    def _show_crop_buttons(self):
+        if self._crop_btns is not None:
+            return
+        holder = QWidget(self.viewport())
+        lay = QHBoxLayout(holder)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(6)
+        apply_b = QToolButton()
+        apply_b.setText("Apply crop ✓")
+        apply_b.setStyleSheet(
+            f"background:{PALETTES[get_settings().get('theme')]['accent2']};color:#fff;"
+            "border-radius:6px;padding:6px 14px;font-weight:600;")
+        apply_b.clicked.connect(self.apply_crop)
+        cancel_b = QToolButton()
+        cancel_b.setText("✕")
+        cancel_b.setStyleSheet("color:#ff5c7a;padding:6px 10px;")
+        cancel_b.clicked.connect(self.cancel_crop)
+        lay.addWidget(apply_b)
+        lay.addWidget(cancel_b)
+        r = QRectF(self.crop_rect)
+        pos = self.mapFromScene(r.bottomLeft())
+        holder.adjustSize()
+        holder.move(max(0, pos.x()), pos.y() + 6)
+        holder.show()
+        self._crop_btns = holder
+
+    def apply_crop(self):
+        if self.crop_rect is None or self.base is None:
+            return
+        r = self.crop_rect.intersected(
+            QRect(0, 0, self.base.width(), self.base.height()))
+        if r.isEmpty():
+            return
+        self._cancel_crop_btns()
+        self.push_undo()
+        base = self.base.copy(r)
+        dx, dy = -r.x(), -r.y()
+        annos = []
+        for a in self.annos:
+            a = copy.deepcopy(a)
+            if "pts" in a:
+                a["pts"] = [(x + dx, y + dy) for x, y in a["pts"]]
+            if "p1" in a:
+                a["p1"] = (a["p1"][0] + dx, a["p1"][1] + dy)
+            if "p2" in a:
+                a["p2"] = (a["p2"][0] + dx, a["p2"][1] + dy)
+            if "p" in a:
+                a["p"] = (a["p"][0] + dx, a["p"][1] + dy)
+            if "r" in a:
+                rx, ry, rw, rh = a["r"]
+                a["r"] = (rx + dx, ry + dy, rw, rh)
+            annos.append(a)
+        self.base, self.annos, self.crop_rect = base, annos, None
+        self._invalidate_caches()
+        self.rebuild()
+        self.fit()
+
+    def cancel_crop(self):
+        self.crop_rect = None
+        self._cancel_crop_btns()
+        self.rebuild()
+
+    def _cancel_crop_btns(self):
+        if self._crop_btns is not None:
+            self._crop_btns.deleteLater()
+            self._crop_btns = None
+
+    # ---------- transforms ----------
+    def _map_annos(self, fn_pt, fn_rect=None):
+        out = []
+        for a in copy.deepcopy(self.annos):
+            if "pts" in a:
+                a["pts"] = [fn_pt(x, y) for x, y in a["pts"]]
+            if "p1" in a:
+                a["p1"] = fn_pt(*a["p1"])
+            if "p2" in a:
+                a["p2"] = fn_pt(*a["p2"])
+            if "p" in a:
+                a["p"] = fn_pt(*a["p"])
+            if "r" in a and fn_rect is not None:
+                a["r"] = fn_rect(a["r"])
+            out.append(a)
+        return out
+
+    def rotate(self, clockwise=True):
+        if self.base is None:
+            return
+        self.push_undo()
+        t = QTransform()
+        t.rotate(90 if clockwise else -90)
+        self.base = self.base.transformed(t, Qt.SmoothTransformation)
+        W, H = self.base.width(), self.base.height()
+        if clockwise:
+            fn = lambda x, y: (H - y, x)
+            fn_r = lambda r: (H - r[1] - r[3], r[0], r[3], r[2])
+        else:
+            fn = lambda x, y: (y, W - x)
+            fn_r = lambda r: (r[1], W - r[0] - r[2], r[3], r[2])
+        self.annos = self._map_annos(fn, fn_r)
+        self._invalidate_caches()
+        self.crop_rect = None
+        self.rebuild()
+        self.fit()
+
+    def flip(self, horizontal=True):
+        if self.base is None:
+            return
+        self.push_undo()
+        if horizontal:
+            self.base = self.base.mirrored(True, False)
+            fn = lambda x, y: (self.base.width() - x, y)
+            fn_r = lambda r: (self.base.width() - r[0] - r[2], r[1], r[2], r[3])
+        else:
+            self.base = self.base.mirrored(False, True)
+            fn = lambda x, y: (x, self.base.height() - y)
+            fn_r = lambda r: (r[0], self.base.height() - r[1] - r[3], r[2], r[3])
+        self.annos = self._map_annos(fn, fn_r)
+        self._invalidate_caches()
+        self.crop_rect = None
+        self.rebuild()
+
+    def scale_image(self, factor: float):
+        if self.base is None:
+            return
+        self.push_undo()
+        self.base = self.base.scaled(
+            max(1, int(self.base.width() * factor)),
+            max(1, int(self.base.height() * factor)),
+            Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        self.base = self.base.scaled(self.base.size(), Qt.IgnoreAspectRatio,
+                                     Qt.SmoothTransformation)
+        fn = lambda x, y: (x * factor, y * factor)
+        fn_r = lambda r: (r[0] * factor, r[1] * factor,
+                          r[2] * factor, r[3] * factor)
+        self.annos = self._map_annos(fn, fn_r)
+        self._invalidate_caches()
+        self.crop_rect = None
+        self.rebuild()
+        self.fit()
+
+    # ---------- zoom / export ----------
+    def zoom(self, factor: float):
+        self.scale(factor, factor)
+        self.win.sync_status()
+
+    def fit(self):
+        if self.base is None:
+            return
+        self.resetTransform()
+        self.fitInView(self._scene.sceneRect(), Qt.KeepAspectRatio)
+        self.win.sync_status()
+
+    def export_image(self) -> QImage | None:
+        if self.base is None:
+            return None
+        self._finalize_text()
+        out = QImage(self.base.size(), QImage.Format.Format_ARGB32)
+        out.fill(Qt.transparent)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.drawImage(0, 0, self.base)
+        for a in self.annos:
+            c = QColor(a.get("c", "#ff4d5e"))
+            w = a.get("w", 4)
+            t = a["t"]
+            if t in ("pen", "marker"):
+                path = QPainterPath()
+                pts = a["pts"]
+                if pts:
+                    path.moveTo(QPointF(*pts[0]))
+                    for pt in pts[1:]:
+                        path.lineTo(QPointF(*pt))
+                pen = QPen(c, w if t == "pen" else w * 3)
+                pen.setCapStyle(Qt.RoundCap)
+                pen.setJoinStyle(Qt.RoundJoin)
+                if t == "marker":
+                    cc = QColor(c)
+                    cc.setAlpha(95)
+                    pen.setColor(cc)
+                p.setPen(pen)
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(path)
+            elif t == "line":
+                p.setPen(QPen(c, w))
+                p.drawLine(QPointF(*a["p1"]), QPointF(*a["p2"]))
+            elif t == "arrow":
+                p.setPen(QPen(c, w))
+                p.setBrush(Qt.NoBrush)
+                path = QPainterPath()
+                p1, p2 = QPointF(*a["p1"]), QPointF(*a["p2"])
+                path.moveTo(p1)
+                path.lineTo(p2)
+                p.drawPath(path)
+                ang = math.atan2(p2.y() - p1.y(), p2.x() - p1.x())
+                head = 12 + w * 2
+                poly = [p2]
+                for off in (2.6, -2.6):
+                    poly.append(QPointF(p2.x() - head * math.cos(ang - off),
+                                        p2.y() - head * math.sin(ang - off)))
+                p.setBrush(QBrush(c))
+                p.setPen(Qt.NoPen)
+                p.drawPolygon(poly)
+            elif t == "rect":
+                r = QRectF(*a["r"])
+                if a.get("f"):
+                    cc = QColor(c)
+                    cc.setAlpha(70)
+                    p.fillRect(r, cc)
+                p.setPen(QPen(c, w))
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(r)
+            elif t == "ellipse":
+                r = QRectF(*a["r"])
+                if a.get("f"):
+                    cc = QColor(c)
+                    cc.setAlpha(70)
+                    p.setBrush(QBrush(cc))
+                else:
+                    p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(c, w))
+                p.drawEllipse(r)
+            elif t == "text":
+                p.setFont(self._text_font(a))
+                p.setPen(QPen(QColor(a["c"])))
+                p.drawText(QPointF(*a["p"]), a["s"])
+            elif t == "num":
+                pnt = QPointF(*a["p"])
+                p.setPen(QPen(QColor("#ffffff"), 2))
+                p.setBrush(QBrush(QColor(a["c"])))
+                p.drawEllipse(pnt, 13, 13)
+                p.setFont(self._num_font())
+                p.setPen(QPen(QColor("#ffffff")))
+                p.drawText(QRectF(pnt.x() - 13, pnt.y() - 13, 26, 26),
+                           Qt.AlignCenter, str(a["n"]))
+            elif t in ("blur", "pixel"):
+                src = self._processed(t)
+                r = QRect(*[int(v) for v in a["r"]])
+                r = r.intersected(QRect(0, 0, src.width(), src.height()))
+                if not r.isEmpty():
+                    p.drawImage(r.topLeft(), src.copy(r))
+        p.end()
+        return out
+
+    # ---------- misc ----------
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier:
+            f = 1.25 if e.angleDelta().y() > 0 else 0.8
+            self.zoom(f)
+        else:
+            super().wheelEvent(e)
+
+
+class EditorWindow(QMainWindow):
+    saved = Signal(str)
+
+    def __init__(self, image: QImage = None, title=f"{APP_NAME} — Editor"):
+        super().__init__()
+        self.setWindowTitle(title)
+        self.resize(1100, 720)
+        self.setWindowIcon(icon("md.edit"))
+        self.tool = "pen"
+        self.color = QColor("#ff4d5e")
+        self.size = 4
+
+        self.canvas = Canvas(self)
+        self.setCentralWidget(self.canvas)
+        self._build_toolbar()
+        self._build_side_tools()
+        self._shortcuts()
+        if image is not None:
+            self.canvas.set_base(image)
+        self.sync_status()
+
+    # ---------- toolbars ----------
+    def _build_toolbar(self):
+        tb = QToolBar("Actions")
+        tb.setMovable(False)
+        tb.setIconSize(QSize(18, 18))
+        self.addToolBar(tb)
+        self.undo_btn = self._act(tb, "md.undo", "Undo (Ctrl+Z)",
+                                  self.canvas.undo)
+        self.redo_btn = self._act(tb, "md.redo", "Redo (Ctrl+Y)",
+                                  self.canvas.redo)
+        tb.addSeparator()
+        self._act(tb, "md.rotate_left", "Rotate left", lambda: self.canvas.rotate(False))
+        self._act(tb, "md.rotate_right", "Rotate right", lambda: self.canvas.rotate(True))
+        self._act(tb, "md.flip", "Flip horizontal", lambda: self.canvas.flip(True))
+        self._act(tb, "md.flip", "Flip vertical", lambda: self.canvas.flip(False))
+        resize = self._act(tb, "md.aspect_ratio", "Resize…", self._resize_dialog)
+        tb.addSeparator()
+        self._act(tb, "md.zoom_out", "Zoom out", lambda: self.canvas.zoom(0.8))
+        self._act(tb, "md.fullscreen", "Fit to window", self.canvas.fit)
+        self._act(tb, "md.zoom_in", "Zoom in", lambda: self.canvas.zoom(1.25))
+        tb.addSeparator()
+        self._act(tb, "md.content_copy", "Copy image (Ctrl+Shift+C)", self.copy_image)
+        self._act(tb, "md.save", "Save (Ctrl+S)", self.save_image)
+        saveas = self._act(tb, "md.save", "Save as…", self.save_image_as)
+
+        # color swatches in a widget row at right of toolbar
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(spacer)
+        for hexc in PRESET_COLORS:
+            b = QToolButton()
+            b.setFixedSize(24, 24)
+            b.setStyleSheet(
+                f"background:{hexc};border-radius:12px;border:2px solid #2a2f42;")
+            b.setToolTip(hexc)
+            b.clicked.connect(lambda _=False, h=hexc: self.set_color(hexc=h))
+            tb.addWidget(b)
+        custom = QToolButton()
+        custom.setText("🎨")
+        custom.setToolTip("Custom color…")
+        custom.clicked.connect(self._pick_color)
+        tb.addWidget(custom)
+        self.size_slider = QSlider(Qt.Horizontal)
+        self.size_slider.setRange(2, 24)
+        self.size_slider.setValue(4)
+        self.size_slider.setFixedWidth(120)
+        self.size_slider.setToolTip("Stroke size")
+        self.size_slider.valueChanged.connect(
+            lambda v: setattr(self, "size", v))
+        tb.addWidget(self.size_slider)
+        filled = QToolButton()
+        filled.setText("Fill")
+        filled.setCheckable(True)
+        filled.setToolTip("Fill shapes")
+        filled.toggled.connect(lambda v: setattr(self, "fill_shapes", v))
+        self.fill_shapes = False
+        tb.addWidget(filled)
+
+    def _build_side_tools(self):
+        tb = QToolBar("Tools")
+        tb.setMovable(False)
+        tb.setIconSize(QSize(20, 20))
+        self.addToolBar(Qt.LeftToolBarArea, tb)
+        self._tool_actions = {}
+        for key, ico, tip in TOOLS:
+            a = QAction(icon(ico), key.capitalize(), self)
+            a.setToolTip(tip)
+            a.setCheckable(True)
+            a.triggered.connect(lambda _=False, k=key: self.set_tool(k))
+            tb.addAction(a)
+            self._tool_actions[key] = a
+        self._tool_actions["pen"].setChecked(True)
+
+    def _act(self, tb, ico, tip, fn):
+        a = QAction(icon(ico), tip.split("(")[0].strip(), self)
+        a.setToolTip(tip)
+        a.triggered.connect(fn)
+        tb.addAction(a)
+        return a
+
+    def _shortcuts(self):
+        for seq, fn in [("Ctrl+Z", self.canvas.undo), ("Ctrl+Y", self.canvas.redo),
+                        ("Ctrl+Shift+Z", self.canvas.redo),
+                        ("Ctrl+S", self.save_image),
+                        ("Ctrl+Shift+C", self.copy_image),
+                        ("Ctrl+=", lambda: self.canvas.zoom(1.25)),
+                        ("Ctrl+-", lambda: self.canvas.zoom(0.8)),
+                        ("Ctrl+0", self.canvas.fit)]:
+            a = QAction(self)
+            a.setShortcut(QKeySequence(seq))
+            a.triggered.connect(fn)
+            self.addAction(a)
+
+    # ---------- state ----------
+    def set_tool(self, key):
+        self.tool = key
+        for k, a in self._tool_actions.items():
+            a.setChecked(k == key)
+        self.canvas.setCursor(Qt.CrossCursor)
+        self.sync_status()
+
+    def set_color(self, hexc):
+        self.color = QColor(hexc)
+
+    def _pick_color(self):
+        col = QColorDialog.getColor(self.color, self, "Pick color")
+        if col.isValid():
+            self.color = col
+
+    def _resize_dialog(self):
+        if self.canvas.base is None:
+            return
+        w, h = self.canvas.base.width(), self.canvas.base.height()
+        pct, ok = QInputDialog.getInt(
+            self, "Resize", f"Scale % (current {w}×{h})", 100, 10, 400)
+        if ok and pct != 100:
+            self.canvas.scale_image(pct / 100.0)
+
+    def sync_status(self):
+        if self.canvas.base is None:
+            self.statusBar().showMessage("No image")
+            return
+        z = self.canvas.transform().m11() * 100
+        tool = next((tip for k, _i, tip in TOOLS if k == self.tool), "")
+        self.statusBar().showMessage(
+            f"{self.canvas.base.width()} × {self.canvas.base.height()}   |   "
+            f"Zoom {z:.0f}%   |   {tool}")
+
+    # ---------- output ----------
+    def copy_image(self):
+        img = self.canvas.export_image()
+        if img is not None and copy_pixmap_to_clipboard(img):
+            self.statusBar().showMessage("Copied to clipboard", 3000)
+
+    def _suggest_path(self):
+        fmt = get_settings().get("img_format", "png")
+        return paths.screenshots_dir() / f"Snap_{timestamp_str()}.{fmt}"
+
+    def save_image(self):
+        img = self.canvas.export_image()
+        if img is None:
+            return
+        path = self._suggest_path()
+        fmt = get_settings().get("img_format", "png")
+        ok = img.save(str(path), fmt.upper(),
+                      get_settings().get("jpg_quality", 92))
+        if ok:
+            self.canvas._undo.clear()
+            self.canvas._redo.clear()
+            self.statusBar().showMessage(f"Saved: {path.name}", 4000)
+            self.saved.emit(str(path))
+        else:
+            QMessageBox.warning(self, APP_NAME, "Could not save the image.")
+
+    def save_image_as(self):
+        img = self.canvas.export_image()
+        if img is None:
+            return
+        suggested = str(self._suggest_path())
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save image as", suggested,
+            "PNG (*.png);;JPEG (*.jpg);;WebP (*.webp);;BMP (*.bmp)")
+        if not path:
+            return
+        fmt = path.rsplit(".", 1)[-1].upper()
+        q = get_settings().get("jpg_quality", 92)
+        if img.save(path, None if fmt in ("PNG", "BMP") else fmt, q):
+            self.canvas._undo.clear()
+            self.canvas._redo.clear()
+            self.statusBar().showMessage(f"Saved: {path}", 4000)
+            self.saved.emit(path)
+        else:
+            QMessageBox.warning(self, APP_NAME, "Could not save the image.")
+
+    def closeEvent(self, e):
+        e.accept()
