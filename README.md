@@ -11,6 +11,16 @@
 
 ---
 
+## 🖼️ لقطات من التطبيق | Screenshots
+
+| الصفحة الرئيسية | محرر الصور |
+|:---:|:---:|
+| ![Capture home](docs/screenshots/01_capture_home.png) | ![Image editor](docs/screenshots/05_image_editor.png) |
+| **محرر الفيديو** | **أداة القص بعدسة مكبّرة** |
+| ![Video editor](docs/screenshots/06_video_editor.png) | ![Region snip](docs/screenshots/07_region_select.png) |
+
+---
+
 ## ✨ المميزات | Features
 
 ### 📷 لقطات الشاشة | Screenshots
