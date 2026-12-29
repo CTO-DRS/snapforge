@@ -34,6 +34,7 @@ class CapturePage(QWidget):
     windowRequested = Signal()
     recordRequested = Signal()
     pinRequested = Signal()
+    pasteRequested = Signal()
     recentOpened = Signal(str)
 
     def __init__(self):
@@ -56,6 +57,9 @@ class CapturePage(QWidget):
         self.delay.setSuffix(" s")
         self.delay.setToolTip(tr("capture.delay"))
         delay_row.addWidget(self.delay)
+        paste_btn = QPushButton(icon("md.content_paste"), tr("capture.paste_clip"))
+        paste_btn.clicked.connect(self.pasteRequested.emit)
+        delay_row.addWidget(paste_btn)
         delay_row.addStretch(1)
         lay.addLayout(delay_row)
 
@@ -396,6 +400,46 @@ class SettingsPage(QWidget):
         orow.addWidget(self.ocr_combo)
         orow.addStretch(1)
         v.addLayout(orow)
+        lay.addWidget(f)
+
+        # ---- watermark ----
+        f = _card()
+        v = QVBoxLayout(f)
+        v.setContentsMargins(16, 12, 16, 12)
+        v.addWidget(QLabel(tr("settings.watermark")))
+        self.wm_cb = QCheckBox(tr("settings.wm_enable"))
+        self.wm_cb.setChecked(bool(s.get("wm_enabled")))
+        self.wm_cb.toggled.connect(
+            lambda c: get_settings().set("wm_enabled", c))
+        v.addWidget(self.wm_cb)
+        wm_row = QHBoxLayout()
+        wm_row.addWidget(QLabel(tr("settings.wm_text")))
+        self.wm_text = QLineEdit(str(s.get("wm_text", "")))
+        self.wm_text.setPlaceholderText("SnapForge")
+        self.wm_text.setFixedWidth(220)
+        self.wm_text.editingFinished.connect(
+            lambda: get_settings().set("wm_text", self.wm_text.text().strip()))
+        wm_row.addWidget(self.wm_text)
+        wm_row.addWidget(QLabel(tr("settings.wm_corner")))
+        self.wm_corner = QComboBox()
+        for label, data in ((tr("wm.br"), "br"), (tr("wm.bl"), "bl"),
+                            (tr("wm.tr"), "tr"), (tr("wm.tl"), "tl")):
+            self.wm_corner.addItem(label, data)
+        self.wm_corner.setCurrentIndex(
+            {"br": 0, "bl": 1, "tr": 2, "tl": 3}.get(s.get("wm_corner", "br"), 0))
+        self.wm_corner.currentIndexChanged.connect(
+            lambda: get_settings().set("wm_corner", self.wm_corner.currentData()))
+        wm_row.addWidget(self.wm_corner)
+        wm_row.addWidget(QLabel(tr("settings.wm_opacity")))
+        self.wm_op = QSlider(Qt.Horizontal)
+        self.wm_op.setRange(10, 90)
+        self.wm_op.setValue(int(s.get("wm_opacity", 50)))
+        self.wm_op.setFixedWidth(120)
+        self.wm_op.valueChanged.connect(
+            lambda val: get_settings().set("wm_opacity", int(val)))
+        wm_row.addWidget(self.wm_op)
+        wm_row.addStretch(1)
+        v.addLayout(wm_row)
         lay.addWidget(f)
 
         # ---- recording ----

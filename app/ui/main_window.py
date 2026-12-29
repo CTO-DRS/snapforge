@@ -1,4 +1,6 @@
 """Main window: navigation, tray, global hotkeys, capture & record flows."""
+import threading
+
 from PySide6.QtCore import Qt, QSize, QTimer, Signal, QObject
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
@@ -15,7 +17,8 @@ from app.i18n import tr, trf
 from app.utils import paths
 from app.utils import updates
 from app.utils.settings import get_settings
-from app.utils.tools import copy_pixmap_to_clipboard, timestamp_str
+from app.utils.tools import (copy_pixmap_to_clipboard, timestamp_str,
+                             open_path)
 from app.ui.theme import icon, apply_theme
 from app.ui.region_overlay import select as select_region_overlay
 from app.ui.rec_widgets import RecToolbar, run_countdown
@@ -29,6 +32,7 @@ from app.ui.pages import CapturePage, RecordPage, SettingsPage
 class _UpdateToast(QObject):
     """Marshals the update-check thread result to the Qt main thread."""
     newer = Signal(str, str)
+    up_to_date = Signal()
 
 
 class MainWindow(QMainWindow):
@@ -104,6 +108,16 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         a_open = menu.addAction(tr("tray.open"))
         a_open.triggered.connect(self.show_normal)
+        self._tray_autocopy = menu.addAction(tr("tray.autocopy"))
+        self._tray_autocopy.setCheckable(True)
+        self._tray_autocopy.setChecked(bool(self.settings.get("auto_copy")))
+        self._tray_autocopy.toggled.connect(
+            lambda v: self.settings.set("auto_copy", v))
+        a_folder = menu.addAction(icon("md.folder_open"), tr("tray.open_folder"))
+        a_folder.triggered.connect(
+            lambda: open_path(paths.save_dir()))
+        a_updates = menu.addAction(icon("md.refresh"), tr("tray.check_updates"))
+        a_updates.triggered.connect(self._tray_check_updates)
         a_quit = menu.addAction(tr("tray.quit"))
         a_quit.triggered.connect(self._really_quit)
         self._menu = menu
@@ -117,6 +131,7 @@ class MainWindow(QMainWindow):
         self.capture_page.fullscreenRequested.connect(self.do_fullscreen_capture)
         self.capture_page.windowRequested.connect(self.do_window_capture)
         self.capture_page.pinRequested.connect(self.do_region_pin)
+        self.capture_page.pasteRequested.connect(self._paste_from_clipboard)
         self.capture_page.recordRequested.connect(self._goto_record)
         self.capture_page.recentOpened.connect(self._open_any_file)
         self.record_page.startRequested.connect(self.start_record_from_config)
@@ -141,6 +156,9 @@ class MainWindow(QMainWindow):
         # ---------- update check (non-blocking, silent on failure) ----------
         self._update_toast = _UpdateToast()
         self._update_toast.newer.connect(self._notify_new_version)
+        self._update_toast.up_to_date.connect(
+            lambda: self._toast(APP_NAME, trf("updates.up_to_date",
+                                             v=APP_VERSION)))
         QTimer.singleShot(5000, lambda: updates.check_async(
             lambda tag, url: self._update_toast.newer.emit(tag, url)))
 
@@ -238,15 +256,29 @@ class MainWindow(QMainWindow):
         if pin in self._pins:
             self._pins.remove(pin)
 
+    def _paste_from_clipboard(self):
+        pm = QApplication.clipboard().pixmap()
+        if pm is None or pm.isNull():
+            self._toast(APP_NAME, tr("toast.clip_empty"))
+            return
+        self.open_image_in_editor(pm.toImage().convertToFormat(
+            pm.toImage().format()))
+
     def _handle_capture(self, img):
         if img is None:
             self._toast(APP_NAME, tr("toast.capture_failed"))
             return
-        if self.settings.get("auto_copy"):
-            copy_pixmap_to_clipboard(img)
         if self.settings.get("auto_open_editor", True):
+            # editor path: hand over the clean image, user decides the output
+            if self.settings.get("auto_copy"):
+                copy_pixmap_to_clipboard(img)
             self.open_image_in_editor(img)
         else:
+            # quick-save path: stamp watermark, then copy + save
+            from app.utils.tools import apply_watermark
+            img = apply_watermark(img)
+            if self.settings.get("auto_copy"):
+                copy_pixmap_to_clipboard(img)
             fmt = self.settings.get("img_format", "png")
             path = paths.unique_path(paths.screenshots_dir(),
                                      f"Snap_{timestamp_str()}", fmt)
@@ -416,11 +448,27 @@ class MainWindow(QMainWindow):
             self._apply_hotkeys()
         elif key == "autostart":
             set_autostart(bool(self.settings.get("autostart")))
+        elif key == "auto_copy" and hasattr(self, "_tray_autocopy"):
+            self._tray_autocopy.setChecked(bool(self.settings.get("auto_copy")))
 
     # ---------- updates ----------
     def _notify_new_version(self, tag, url):
         self._toast(APP_NAME, trf("toast.new_version", v=tag, url=url))
         self.statusBar().showMessage(f"{tag} — {url}", 15000)
+
+    def _tray_check_updates(self):
+        self._toast(APP_NAME, tr("updates.checking"))
+
+        def work():
+            try:
+                tag, url = updates.latest_release()
+                if updates.is_newer(tag):
+                    self._update_toast.newer.emit(tag, url)
+                else:
+                    self._up_to_date_toast.emit()
+            except Exception:
+                self._toast(APP_NAME, tr("updates.check_failed"))
+        threading.Thread(target=work, daemon=True).start()
 
     # ---------- tray ----------
     def _tray_activated(self, reason):

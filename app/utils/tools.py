@@ -7,8 +7,10 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtCore import QBuffer, QByteArray
+from PySide6.QtGui import (QImage, QPixmap, QPainter, QColor, QFont,
+                           QFontMetricsF as QFontMetrics)
+from PySide6.QtCore import QBuffer, QByteArray, QRectF, Qt
+from app.utils.settings import get_settings
 
 from app.utils.paths import screenshots_dir
 
@@ -216,3 +218,64 @@ def restart_app():
         return ok
     except Exception:
         return False
+
+
+def apply_watermark(img: QImage) -> QImage:
+    """Stamp the configured watermark text onto a capture.
+
+    Controlled by the wm_* settings; returns the image unchanged when the
+    watermark is disabled or the text is empty. Drawn semi-transparent
+    with a subtle dark outline so it stays readable on any background."""
+    try:
+        s = get_settings()
+    except Exception:
+        return img
+    if not s.get("wm_enabled"):
+        return img
+    text = (s.get("wm_text") or "").strip()
+    if not text:
+        return img
+    out = img.convertToFormat(QImage.Format.Format_ARGB32)
+    w, h = out.width(), out.height()
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    f = QFont()
+    f.setPixelSize(max(12, min(w, h) // 28))
+    f.setBold(True)
+    p.setFont(f)
+    fm = QFontMetrics(f)
+    margin = max(10, min(w, h) // 40)
+    corner = s.get("wm_corner", "br")
+    rect_map = {
+        "br": QRectF(margin, margin, w - 2 * margin, h - 2 * margin),
+        "bl": QRectF(margin, margin, w - 2 * margin, h - 2 * margin),
+        "tr": QRectF(margin, margin, w - 2 * margin, h - 2 * margin),
+        "tl": QRectF(margin, margin, w - 2 * margin, h - 2 * margin),
+    }
+    align_map = {
+        "br": int(Qt.AlignRight | Qt.AlignBottom),
+        "bl": int(Qt.AlignLeft | Qt.AlignBottom),
+        "tr": int(Qt.AlignRight | Qt.AlignTop),
+        "tl": int(Qt.AlignLeft | Qt.AlignTop),
+    }
+    r = QRectF(rect_map.get(corner, rect_map["br"]))
+    tw = fm.horizontalAdvance(text)
+    # outline: shifted dark copy for readability on light backgrounds
+    from PySide6.QtCore import QPointF
+    anchor = {
+        "br": QPointF(r.right() - tw, r.bottom() - fm.descent()),
+        "bl": QPointF(r.left(), r.bottom() - fm.descent()),
+        "tr": QPointF(r.right() - tw, r.top() + fm.ascent()),
+        "tl": QPointF(r.left(), r.top() + fm.ascent()),
+    }.get(corner, QPointF(r.right() - tw, r.bottom() - fm.descent()))
+    col = QColor(255, 255, 255)
+    col.setAlpha(int(255 * int(s.get("wm_opacity", 50)) / 100))
+    shadow = QColor(0, 0, 0)
+    shadow.setAlpha(min(255, int(255 * int(s.get("wm_opacity", 50)) / 100) + 60))
+    for dx, dy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+        p.setPen(shadow)
+        p.drawText(anchor + QPointF(dx, dy), text)
+    p.setPen(col)
+    p.drawText(anchor, text)
+    p.end()
+    return out

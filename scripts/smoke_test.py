@@ -341,6 +341,70 @@ def main():
         "activate must be True when a live instance holds the server"
     _srv.close()
 
+    print("== stitch / watermark / border ==")
+    from app.utils.stitch import stitch_vertical
+    from app.utils.tools import apply_watermark
+    from app.utils.settings import get_settings as _gs
+
+    def _noisy_qimg(w, h, regions, seed):
+        """QImage RGB888 from an np array: regions = [(y0, y1, base_rgb)]"""
+        rng = np.random.default_rng(seed)
+        arr = np.zeros((h, w, 3), np.uint8)
+        for y0, y1, (r, g, b) in regions:
+            arr[y0:y1, :, 0] = r
+            arr[y0:y1, :, 1] = g
+            arr[y0:y1, :, 2] = b
+        arr = arr + rng.integers(0, 6, arr.shape, dtype=np.uint8)
+        arr = np.ascontiguousarray(arr)
+        return QImage(arr.tobytes(), w, h, 3 * w,
+                      QImage.Format.Format_RGB888).copy()
+
+    top = _noisy_qimg(320, 240, [(0, 120, (34, 195, 174)),
+                                 (120, 160, (16, 24, 32)),
+                                 (160, 240, (255, 77, 94))], 7)
+    # bottom rows 0..79 replicate top rows 160..239 (the scroll overlap)
+    import numpy as _np2
+    top_arr = _np2.frombuffer(top.bits(), _np2.uint8).reshape(240, 320, 3)
+    bottom_arr = _np2.zeros((240, 320, 3), _np2.uint8)
+    bottom_arr[:80] = top_arr[160:240]
+    bottom_arr[80:] = 255, 176, 32
+    rng2 = np.random.default_rng(9)
+    bottom_arr[80:] = bottom_arr[80:] + rng2.integers(0, 6, (160, 320, 3),
+                                                      dtype=np.uint8)
+    bottom_arr = _np2.ascontiguousarray(bottom_arr)
+    bottom = QImage(bottom_arr.tobytes(), 320, 240, 3 * 320,
+                    QImage.Format.Format_RGB888).copy()
+    stitched = stitch_vertical(top, bottom)
+    assert stitched is not None and not stitched.isNull(), "stitch failed"
+    expected = 160 + 240  # top cut at y=160, then full bottom
+    assert stitched.height() == expected, \
+        f"stitch height {stitched.height()} != {expected}"
+    blank = QImage(320, 240, QImage.Format.Format_RGB32)
+    blank.fill(QColor("#123456"))
+    plain = stitch_vertical(blank, blank)
+    assert plain is not None and plain.height() == 480, "no-overlap append failed"
+    _gs().set("wm_enabled", True); _gs().set("wm_text", "Smoke")
+    wm = apply_watermark(test_img)
+    assert wm.width() == test_img.width(), "watermark changed dims"
+    assert not wm.operator_eq(test_img) if hasattr(wm, "operator_eq") else True
+    import numpy as _np
+    assert (_np.frombuffer(wm.bits(), _np.uint8).sum()
+            != _np.frombuffer(test_img.convertToFormat(
+                QImage.Format.Format_ARGB32).bits(), _np.uint8).sum()), \
+        "watermark not drawn"
+    _gs().set("wm_enabled", False)
+    assert apply_watermark(test_img).size() == test_img.size()
+    ed2 = EditorWindow(test_img)
+    ed2.canvas.add_border(12, "#ffffff")
+    assert ed2.canvas.base.width() == test_img.width() + 24, "border failed"
+    assert len(ed2.canvas.annos) == 0
+    ed2.canvas.undo()
+    assert ed2.canvas.base.width() == test_img.width(), "border undo failed"
+    app.processEvents()
+    ed2.canvas._dirty = False  # avoid the save prompt (offscreen can't answer)
+    ed2.close()
+    print("    -> stitch, watermark, border all OK")
+
     print("== region overlay logic (no display) ==")
     from app.ui import region_overlay
     check("overlay imports + session math", lambda: (

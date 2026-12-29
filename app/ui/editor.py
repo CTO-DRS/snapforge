@@ -546,6 +546,45 @@ class Canvas(QGraphicsView):
         self.rebuild()
         self.fit()
 
+    def add_border(self, thickness: int, color):
+        """Expand the canvas by a uniform border of the given color."""
+        if self.base is None or thickness <= 0:
+            return
+        t = int(thickness)
+        img = QImage(self.base.width() + 2 * t, self.base.height() + 2 * t,
+                     QImage.Format.Format_ARGB32)
+        img.fill(QColor(color))
+        p = QPainter(img)
+        p.drawImage(t, t, self.base)
+        p.end()
+        self.push_undo()
+        self._dirty = True
+        self.base = img
+        self.annos = self._map_annos(
+            lambda x, y: (x + t, y + t),
+            lambda r: (r[0] + t, r[1] + t, r[2], r[3]))
+        self._invalidate_caches()
+        self.crop_rect = None
+        self.rebuild()
+        self.fit()
+
+    def append_image(self, img: QImage):
+        """Stitch `img` below the current base (overlap auto-detected)."""
+        if self.base is None or img is None or img.isNull():
+            return False
+        from app.utils.stitch import stitch_vertical
+        out = stitch_vertical(self.base, img)
+        if out is None:
+            return False
+        self.push_undo()
+        self._dirty = True
+        self.base = out
+        self._invalidate_caches()
+        self.crop_rect = None
+        self.rebuild()
+        self.fit()
+        return True
+
     # ---------- zoom / export ----------
     def zoom(self, factor: float):
         self.scale(factor, factor)
@@ -703,6 +742,9 @@ class EditorWindow(QMainWindow):
         self._act(tb, "md.flip", tr("editor.flip_h"), lambda: self.canvas.flip(True))
         self._act(tb, "md.flip", tr("editor.flip_v"), lambda: self.canvas.flip(False))
         self._act(tb, "md.aspect_ratio", tr("editor.resize"), self._resize_dialog)
+        self._act(tb, "md.photo_library", tr("editor.append_image"),
+                  self._append_image)
+        self._act(tb, "md.grid_on", tr("editor.border"), self._add_border)
         tb.addSeparator()
         self._act(tb, "md.zoom_out", tr("editor.zoom_out"),
                   lambda: self.canvas.zoom(0.8))
@@ -811,6 +853,33 @@ class EditorWindow(QMainWindow):
             trf("editor.resize_q", w=w, h=h), 100, 10, 400)
         if ok and pct != 100:
             self.canvas.scale_image(pct / 100.0)
+
+    def _append_image(self):
+        if self.canvas.base is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("editor.append_pick"), str(paths.screenshots_dir()),
+            "Images (*.png *.jpg *.jpeg *.webp *.bmp)")
+        if not path:
+            return
+        img = QImage(path)
+        if img.isNull():
+            QMessageBox.warning(self, APP_NAME, tr("editor.append_fail"))
+            return
+        if not self.canvas.append_image(img):
+            QMessageBox.warning(self, APP_NAME, tr("editor.append_fail"))
+        else:
+            self.sync_status()
+
+    def _add_border(self):
+        if self.canvas.base is None:
+            return
+        t, ok = QInputDialog.getInt(
+            self, tr("editor.border_title"), tr("editor.border_q"),
+            20, 2, 300)
+        if ok:
+            self.canvas.add_border(t, self.color)
+            self.sync_status()
 
     def sync_status(self):
         if self.canvas.base is None:

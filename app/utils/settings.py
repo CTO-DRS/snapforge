@@ -23,6 +23,11 @@ DEFAULTS = {
     "rec_countdown": 3,
     "rec_cursor_marker": True,
     "ocr_lang": "eng",             # eng | ara | eng+ara
+    "wm_enabled": False,
+    "wm_text": "",
+    "wm_corner": "br",             # br | bl | tr | tl
+    "wm_opacity": 50,              # percent
+    "gallery_sort": "newest",      # newest | name | size
     "hotkey_snip": "ctrl+alt+s",
     "hotkey_fullscreen": "ctrl+alt+f",
     "hotkey_window": "ctrl+alt+w",

@@ -8,12 +8,13 @@ from PySide6.QtGui import QImage, QPixmap, QAction, QIcon
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QComboBox,
                                QLineEdit, QPushButton, QMenu, QMessageBox,
-                               QInputDialog, QApplication)
+                               QInputDialog, QApplication, QAbstractItemView)
 
 from app import APP_NAME
 from app.utils import paths
 from app.i18n import tr, trf
 from app.utils.tools import format_size, copy_pixmap_to_clipboard
+from app.utils.settings import get_settings
 from app.ui.theme import icon
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
@@ -82,6 +83,19 @@ class GalleryPage(QWidget):
         title.setObjectName("heroTitle")
         top.addWidget(title)
         top.addStretch(1)
+        s = get_settings()
+        top.addWidget(QLabel(tr("gallery.sort")))
+        self.sort_combo = QComboBox()
+        for label, data in ((tr("sort.newest"), "newest"), (tr("sort.name"), "name"),
+                            (tr("sort.size"), "size")):
+            self.sort_combo.addItem(label, data)
+        self.sort_combo.setCurrentIndex(
+            {"newest": 0, "name": 1, "size": 2}.get(s.get("gallery_sort", "newest"), 0))
+        self.sort_combo.currentIndexChanged.connect(
+            lambda: (get_settings().set("gallery_sort",
+                                        self.sort_combo.currentData()),
+                     self.refresh()))
+        top.addWidget(self.sort_combo)
         self.filter = QComboBox()
         self.filter.addItems([tr("filter.all"), tr("filter.screenshots"),
                               tr("filter.recordings"), tr("filter.exports")])
@@ -104,6 +118,7 @@ class GalleryPage(QWidget):
         self.list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.list.setSpacing(10)
         self.list.setWordWrap(True)
+        self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list.itemDoubleClicked.connect(self._open_item)
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._menu)
@@ -131,12 +146,19 @@ class GalleryPage(QWidget):
         for root in roots:
             if not root.exists():
                 continue
-            for f in sorted(root.iterdir(), key=lambda p: p.stat().st_mtime,
-                            reverse=True):
+            for f in sorted(root.iterdir(),
+                            key=lambda p: self._mtime(p), reverse=True):
                 if f.suffix.lower() in IMG_EXTS | VID_EXTS:
                     if q and q not in f.name.lower():
                         continue
                     files.append(f)
+        mode = self.sort_combo.currentData() or "newest"
+        if mode == "name":
+            files.sort(key=lambda p: p.name.lower())
+        elif mode == "size":
+            files.sort(key=lambda p: self._size(p), reverse=True)
+        else:
+            files.sort(key=lambda p: self._mtime(p), reverse=True)
         self._files = files
         self.list.clear()
         for f in files[:400]:
@@ -144,13 +166,21 @@ class GalleryPage(QWidget):
             it.setData(Qt.ItemDataRole.UserRole, str(f))
             it.setToolTip(f"{f.name}\n{format_size(self._size(f))}")
             self.list.addItem(it)
-        self.status.setText(trf("gallery.files", n=len(files)))
+        total = sum(self._size(f) for f in files)
+        self.status.setText(trf("gallery.files", n=len(files),
+                                size=format_size(total)))
         if files:
             self._loader_signals = _LoaderSignals()
             self._loader_signals.thumb.connect(self._set_thumb)
             self._loader = _ThumbLoader([str(f) for f in files[:120]],
                                         self._loader_signals)
             self._loader.start()
+
+    def _mtime(self, p: Path) -> float:
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return 0.0
 
     def _size(self, f: Path) -> int:
         try:
@@ -198,7 +228,12 @@ class GalleryPage(QWidget):
         a_rename = menu.addAction(icon("md.edit"), tr("gallery.rename"))
         a_cpath = menu.addAction(icon("md.link"), tr("gallery.copy_path"))
         menu.addSeparator()
+        multi = len(self.list.selectedItems()) > 1
         a_del = menu.addAction(icon("md.delete"), tr("gallery.delete"))
+        a_delm = None
+        if multi:
+            a_delm = menu.addAction(icon("md.delete"),
+                                    tr("gallery.delete_multi"))
         chosen = menu.exec(self.list.mapToGlobal(pos))
         if chosen is None:
             return
@@ -222,7 +257,9 @@ class GalleryPage(QWidget):
         elif chosen.name == tr("gallery.rename"):
             self._rename(path)
         elif chosen.name == tr("gallery.delete"):
-            self._delete(path)
+            self._delete([path])
+        elif a_delm is not None and chosen == a_delm:
+            self._delete(self._selected_paths())
 
     def _rename(self, path):
         old = Path(path)
@@ -237,17 +274,35 @@ class GalleryPage(QWidget):
                 QMessageBox.warning(self, APP_NAME,
                                 trf("gallery.rename_failed", err=ex))
 
-    def _delete(self, path):
+    def _selected_paths(self):
+        return [it.data(Qt.ItemDataRole.UserRole)
+                for it in self.list.selectedItems()]
+
+    def _delete(self, paths):
+        paths = [p for p in paths if p]
+        if not paths:
+            return
+        if len(paths) == 1:
+            msg = trf("gallery.delete_q", name=Path(paths[0]).name)
+        else:
+            msg = trf("gallery.delete_multi_q", n=len(paths))
         r = QMessageBox.question(
-            self, APP_NAME,
-            trf("gallery.delete_q", name=Path(path).name),
-            QMessageBox.Yes | QMessageBox.No)
-        if r == QMessageBox.Yes:
+            self, APP_NAME, msg, QMessageBox.Yes | QMessageBox.No)
+        if r != QMessageBox.Yes:
+            return
+        from app.core.windows_api import recycle_file
+        errors = []
+        for p in paths:
             try:
-                os.unlink(path)
-                self.refresh()
+                # recycle bin first (recoverable); permanent delete as fallback
+                if not recycle_file(p):
+                    os.unlink(p)
             except Exception as ex:
-                QMessageBox.warning(self, APP_NAME, trf("gallery.delete_failed", err=ex))
+                errors.append(f"{Path(p).name}: {ex}")
+        self.refresh()
+        if errors:
+            QMessageBox.warning(self, APP_NAME,
+                            trf("gallery.delete_failed", err="\n".join(errors[:5])))
 
     def _open_folder(self):
         from app.utils.tools import open_path
