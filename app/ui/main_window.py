@@ -1,6 +1,6 @@
 """Main window: navigation, tray, global hotkeys, capture & record flows."""
-from PySide6.QtCore import Qt, QSize, QTimer
-from PySide6.QtGui import QIcon, QAction, QPixmap
+from PySide6.QtCore import Qt, QSize, QTimer, Signal, QObject
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
                                QListWidget, QListWidgetItem, QStackedWidget,
                                QSystemTrayIcon, QMenu, QMessageBox, QLabel,
@@ -10,16 +10,25 @@ from app import APP_NAME, APP_VERSION
 from app.core import capture
 from app.core.hotkeys import HotkeyManager
 from app.core.recorder import Recorder, RecorderConfig
+from app.core.windows_api import set_autostart
+from app.i18n import tr, trf
 from app.utils import paths
+from app.utils import updates
 from app.utils.settings import get_settings
-from app.utils.tools import copy_pixmap_to_clipboard, open_path
+from app.utils.tools import copy_pixmap_to_clipboard, timestamp_str
 from app.ui.theme import icon, apply_theme
 from app.ui.region_overlay import select as select_region_overlay
 from app.ui.rec_widgets import RecToolbar, run_countdown
 from app.ui.editor import EditorWindow
 from app.ui.video_editor import VideoEditorWindow
+from app.ui.pin_window import PinWindow
 from app.ui.gallery import GalleryPage
 from app.ui.pages import CapturePage, RecordPage, SettingsPage
+
+
+class _UpdateToast(QObject):
+    """Marshals the update-check thread result to the Qt main thread."""
+    newer = Signal(str, str)
 
 
 class MainWindow(QMainWindow):
@@ -36,6 +45,7 @@ class MainWindow(QMainWindow):
         self.recorder = Recorder()
         self.hotkeys = HotkeyManager()
         self._editors: list[QWidget] = []
+        self._pins: list[QWidget] = []
         self._rec_toolbar: RecToolbar | None = None
 
         # ---------- UI ----------
@@ -54,11 +64,11 @@ class MainWindow(QMainWindow):
         self.sidebar = QListWidget()
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(190)
-        for label, ico in (("Capture", "md.photo_camera"),
-                           ("Record", "md.videocam"),
-                           ("Gallery", "md.photo_library"),
-                           ("Settings", "md.settings")):
-            it = QListWidgetItem(icon(ico), label)
+        for label_key, ico in (("nav.capture", "md.photo_camera"),
+                               ("nav.record", "md.videocam"),
+                               ("nav.gallery", "md.photo_library"),
+                               ("nav.settings", "md.settings")):
+            it = QListWidgetItem(icon(ico), tr(label_key))
             it.setSizeHint(QSize(0, 42))
             self.sidebar.addItem(it)
         nav_col.addWidget(self.sidebar, 1)
@@ -82,18 +92,19 @@ class MainWindow(QMainWindow):
         self.tray.setToolTip(APP_NAME)
         menu = QMenu()
         self._tray_actions = {}
-        for label, key in (("New region snip", "snip"),
-                           ("Full screen shot", "fullscreen"),
-                           ("Capture window", "window"),
-                           ("Record screen", "record"),
-                           ("Stop recording", "stop_rec")):
-            a = menu.addAction(label)
+        for label_key, key in (("tray.snip", "snip"),
+                               ("tray.fullscreen", "fullscreen"),
+                               ("tray.window", "window"),
+                               ("tray.pin", "pin"),
+                               ("tray.record", "record"),
+                               ("tray.stop", "stop_rec")):
+            a = menu.addAction(tr(label_key))
             self._tray_actions[key] = a
             a.triggered.connect(lambda _=False, k=key: self._tray_action(k))
         menu.addSeparator()
-        a_open = menu.addAction("Open SnapForge")
+        a_open = menu.addAction(tr("tray.open"))
         a_open.triggered.connect(self.show_normal)
-        a_quit = menu.addAction("Quit")
+        a_quit = menu.addAction(tr("tray.quit"))
         a_quit.triggered.connect(self._really_quit)
         self._menu = menu
         self.tray.setContextMenu(menu)
@@ -105,11 +116,13 @@ class MainWindow(QMainWindow):
         self.capture_page.regionRequested.connect(self.do_region_capture)
         self.capture_page.fullscreenRequested.connect(self.do_fullscreen_capture)
         self.capture_page.windowRequested.connect(self.do_window_capture)
+        self.capture_page.pinRequested.connect(self.do_region_pin)
         self.capture_page.recordRequested.connect(self._goto_record)
         self.capture_page.recentOpened.connect(self._open_any_file)
         self.record_page.startRequested.connect(self.start_record_from_config)
         self.recorder.stateChanged.connect(self._rec_state)
-        self.recorder.error.connect(lambda msg: self._toast(APP_NAME, msg))
+        self.recorder.error.connect(
+            lambda msg: self._toast(APP_NAME, msg))
         self.recorder.muxProgress.connect(self._mux_progress)
         self.recorder.finished.connect(self._rec_finished)
         self.settings.changed.connect(self._on_setting)
@@ -119,8 +132,14 @@ class MainWindow(QMainWindow):
             self.hotkeys.triggered.connect(self._hotkey)
             self._apply_hotkeys()
         self.statusBar().showMessage(
-            "Hotkeys active" if self.hotkeys.available
-            else "Global hotkeys unavailable on this system")
+            tr("status.hotkeys_on") if self.hotkeys.available
+            else tr("status.hotkeys_off"))
+
+        # ---------- update check (non-blocking, silent on failure) ----------
+        self._update_toast = _UpdateToast()
+        self._update_toast.newer.connect(self._notify_new_version)
+        QTimer.singleShot(5000, lambda: updates.check_async(
+            lambda tag, url: self._update_toast.newer.emit(tag, url)))
 
     # ---------- navigation ----------
     def _nav(self, row):
@@ -135,12 +154,21 @@ class MainWindow(QMainWindow):
     def _goto_record(self):
         self.sidebar.setCurrentRow(1)
 
-    # ---------- capture ----------
+    # ---------- capture helpers ----------
     def _capture_busy(self) -> bool:
         if self.recorder.is_active():
-            self._toast(APP_NAME, "Stop the recording first.")
+            self._toast(APP_NAME, tr("toast.stop_first"))
             return True
         return False
+
+    def _capture_delay(self):
+        """Countdown requested from the capture page (0 = immediate)."""
+        try:
+            d = int(self.capture_page.delay.value())
+        except Exception:
+            d = 0
+        if d > 0:
+            run_countdown(d)
 
     def do_region_capture(self):
         if self._capture_busy():
@@ -157,6 +185,7 @@ class MainWindow(QMainWindow):
     def do_fullscreen_capture(self):
         if self._capture_busy():
             return
+        self._capture_delay()
         self.hide() if self.isVisible() else None
         img = capture.grab_entire_desktop()
         self.show_normal()
@@ -165,6 +194,7 @@ class MainWindow(QMainWindow):
     def do_window_capture(self):
         if self._capture_busy():
             return
+        self._capture_delay()
         self.hide() if self.isVisible() else None
         sel = select_region_overlay("window")
         if not sel:
@@ -174,9 +204,40 @@ class MainWindow(QMainWindow):
         self.show_normal()
         self._handle_capture(img)
 
+    def do_region_pin(self):
+        if self._capture_busy():
+            return
+        self.hide() if self.isVisible() else None
+        sel = select_region_overlay("region")
+        if not sel:
+            self.show_normal()
+            return
+        img = capture.grab_region(sel["rect"])
+        self.show_normal()
+        if img is None:
+            self._toast(APP_NAME, tr("toast.capture_failed"))
+            return
+        self._make_pin(img)
+
+    def _make_pin(self, img):
+        pin = PinWindow(img)
+        pin.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        pin.destroyed.connect(lambda *_: self._forget_pin(pin))
+        self._pins.append(pin)
+        screen_geo = self.screen().geometry() if self.screen() else None
+        if screen_geo:
+            pin.move(screen_geo.center().x() - pin.width() // 2,
+                     screen_geo.center().y() - pin.height() // 2)
+        pin.show()
+        pin.raise_()
+
+    def _forget_pin(self, pin):
+        if pin in self._pins:
+            self._pins.remove(pin)
+
     def _handle_capture(self, img):
         if img is None:
-            self._toast(APP_NAME, "Capture failed — no screen grab available.")
+            self._toast(APP_NAME, tr("toast.capture_failed"))
             return
         if self.settings.get("auto_copy"):
             copy_pixmap_to_clipboard(img)
@@ -188,12 +249,13 @@ class MainWindow(QMainWindow):
                                      f"Snap_{timestamp_str()}", fmt)
             if img.save(str(path), fmt.upper(),
                         self.settings.get("jpg_quality", 92)):
-                self._toast(APP_NAME, f"Screenshot saved — {path.name}")
+                self._toast(APP_NAME,
+                            trf("toast.shot_saved", name=path.name))
                 self.capture_page.refresh_recent()
                 if self.stack.currentIndex() == 2:
                     self.gallery_page.refresh()
             else:
-                self._toast(APP_NAME, "Could not save the screenshot.")
+                self._toast(APP_NAME, tr("toast.save_failed"))
 
     def open_image_in_editor(self, source):
         from PySide6.QtGui import QImage
@@ -228,7 +290,7 @@ class MainWindow(QMainWindow):
             self.open_video_in_editor(path)
 
     def _on_saved(self, path):
-        self._toast(APP_NAME, f"Saved — {path}")
+        self._toast(APP_NAME, trf("editor.saved", name=path))
         self.capture_page.refresh_recent()
         if self.stack.currentIndex() == 2:
             self.gallery_page.refresh()
@@ -240,9 +302,9 @@ class MainWindow(QMainWindow):
     # ---------- recording ----------
     def start_record_from_config(self, cfg: dict):
         if self.recorder.is_active():
-            self._toast(APP_NAME, "A recording is already in progress.")
+            self._toast(APP_NAME, tr("toast.already_rec"))
             return
-        if cfg["source"] == "Selected region":
+        if cfg.get("source") == "region":
             sel = select_region_overlay("region")
             if not sel:
                 return
@@ -253,7 +315,7 @@ class MainWindow(QMainWindow):
             idx = min(cfg.get("monitor", 0), len(monitors) - 1)
             geo = monitors[idx][2] if monitors else None
             if geo is None:
-                self._toast(APP_NAME, "No monitor found.")
+                self._toast(APP_NAME, tr("toast.no_monitor"))
                 return
             region = capture.physical_region(geo)
             logical_rect = geo
@@ -273,10 +335,10 @@ class MainWindow(QMainWindow):
             tb.place_for_rect(logical_rect)
             tb.show()
             tb.raise_()
-            self.tray.setToolTip(f"{APP_NAME} — recording…")
+            self.tray.setToolTip(f"{APP_NAME} — {tr('state.recording').format(t='').strip()}")
             self._rec_state("recording")
         else:
-            self._toast(APP_NAME, "Could not start the recording.")
+            self._toast(APP_NAME, tr("toast.cant_start"))
 
     def _rec_pause_toggled(self, paused):
         if paused:
@@ -287,30 +349,28 @@ class MainWindow(QMainWindow):
     def _rec_state(self, state):
         self.record_page.set_state(state, self.recorder.elapsed())
         if state in ("recording", "paused"):
-            self._tray_actions["record"].setText("Stop recording")
+            self._tray_actions["record"].setText(tr("tray.stop"))
             self._tray_actions["stop_rec"].setEnabled(True)
         else:
-            self._tray_actions["record"].setText("Record screen")
+            self._tray_actions["record"].setText(tr("tray.record"))
             self._tray_actions["stop_rec"].setEnabled(False)
         if state in ("idle", "processing") and self._rec_toolbar is not None:
             self._rec_toolbar.close()
             self._rec_toolbar = None
             self.tray.setToolTip(APP_NAME)
-        if state == "recording":
-            self._tray_actions["stop_rec"].setEnabled(True)
 
     def _mux_progress(self, frac):
         self.record_page.set_state("processing", extra=f"{int(frac * 100)}%")
 
     def _rec_finished(self, result):
         if result.ok:
-            msg = f"Recording saved — {result.path}"
+            msg = trf("toast.rec_saved", path=result.path)
             if result.error:
                 msg += f"\n{result.error}"
             self._toast(APP_NAME, msg)
-            self._last_recording = result.path
         else:
-            self._toast(APP_NAME, f"Recording failed: {result.error}")
+            self._toast(APP_NAME,
+                        trf("toast.rec_failed", err=result.error))
         self.record_page.refresh_recent()
         self.capture_page.refresh_recent()
         if self.stack.currentIndex() == 2:
@@ -354,6 +414,11 @@ class MainWindow(QMainWindow):
         elif key == "autostart":
             set_autostart(bool(self.settings.get("autostart")))
 
+    # ---------- updates ----------
+    def _notify_new_version(self, tag, url):
+        self._toast(APP_NAME, trf("toast.new_version", v=tag, url=url))
+        self.statusBar().showMessage(f"{tag} — {url}", 15000)
+
     # ---------- tray ----------
     def _tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
@@ -363,6 +428,7 @@ class MainWindow(QMainWindow):
         fns = {"snip": self.do_region_capture,
                "fullscreen": self.do_fullscreen_capture,
                "window": self.do_window_capture,
+               "pin": self.do_region_pin,
                "record": lambda: self.record_page.emit_start_request(),
                "stop_rec": self.recorder.stop}
         fns.get(key, lambda: None)()
@@ -384,13 +450,11 @@ class MainWindow(QMainWindow):
         if self.settings.get("close_to_tray", True):
             e.ignore()
             self.hide()
-            self._toast(APP_NAME,
-                        f"{APP_NAME} keeps running in the tray — "
-                        "right-click the tray icon to quit.")
+            self._toast(APP_NAME, trf("toast.tray_hint", app=APP_NAME))
             return
         if self.recorder.is_active():
             r = QMessageBox.question(
-                self, APP_NAME, "A recording is in progress. Quit anyway?",
+                self, APP_NAME, tr("toast.quit_q"),
                 QMessageBox.Yes | QMessageBox.No)
             if r != QMessageBox.Yes:
                 e.ignore()
@@ -401,5 +465,4 @@ class MainWindow(QMainWindow):
     def _really_quit(self):
         if self.recorder.is_active():
             self.recorder.stop()
-        self.settings.get("close_to_tray", True)  # keep settings saved
         QApplication.quit()

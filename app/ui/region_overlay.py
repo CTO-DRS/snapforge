@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QWidget, QLabel, QToolButton, QHBoxLayout,
 
 from app.core import capture
 from app.core.windows_api import get_window_rect_under_cursor
+from app.i18n import tr
 from app.utils.settings import get_settings
 from app.ui.theme import PALETTES
 
@@ -186,7 +187,7 @@ class SelectionSession(QObject):
             self._bar_size = QLabel("0 × 0")
             self._bar_size.setObjectName("muted")
             ok = QToolButton()
-            ok.setText("✓  Capture")
+            ok.setText(tr("overlay.capture"))
             ok.setStyleSheet(
                 f"background:{PALETTES[get_settings().get('theme')]['accent']};"
                 "color:#fff;border-radius:6px;padding:5px 12px;font-weight:600;")

@@ -1,9 +1,9 @@
-"""Main app pages: Capture home, Recorder, Settings."""
+"""Main app pages: Capture home, Recorder, Settings — fully translated."""
 import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, QSize
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon, QPixmap, QKeySequence
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QPushButton, QComboBox, QSpinBox, QCheckBox,
                                QFrame, QListWidget, QListWidgetItem, QGridLayout,
@@ -12,13 +12,13 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
 
 from app import APP_NAME, APP_VERSION
 from app.core import capture
+from app.i18n import tr, trf
 from app.utils import paths
 from app.utils.settings import get_settings
-from app.utils.tools import format_duration, format_size
+from app.utils.tools import format_size
 from app.ui.theme import icon
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
-VID_EXTS = {".mp4", ".mkv", ".webm"}
 
 
 def _card() -> QFrame:
@@ -32,6 +32,7 @@ class CapturePage(QWidget):
     fullscreenRequested = Signal()
     windowRequested = Signal()
     recordRequested = Signal()
+    pinRequested = Signal()
     recentOpened = Signal(str)
 
     def __init__(self):
@@ -40,29 +41,45 @@ class CapturePage(QWidget):
         lay.setContentsMargins(20, 18, 20, 14)
         lay.setSpacing(14)
 
-        t = QLabel("What do you want to capture?")
+        t = QLabel(tr("capture.title"))
         t.setObjectName("heroTitle")
-        s = QLabel(f"Press a hotkey anytime — even when {APP_NAME} is in the tray.")
+        s = QLabel(trf("capture.subtitle", app=APP_NAME))
         s.setObjectName("muted")
         lay.addWidget(t)
         lay.addWidget(s)
 
+        delay_row = QHBoxLayout()
+        delay_row.addWidget(QLabel(tr("capture.delay")))
+        self.delay = QSpinBox()
+        self.delay.setRange(0, 10)
+        self.delay.setSuffix(" s")
+        self.delay.setToolTip(tr("capture.delay"))
+        delay_row.addWidget(self.delay)
+        delay_row.addStretch(1)
+        lay.addLayout(delay_row)
+
         grid = QGridLayout()
         grid.setSpacing(12)
-        s = get_settings()
+        st = get_settings()
         cards = [
-            (icon("md.crop_free"), "Region snip", "Drag to select any area",
-             str(s.get("hotkey_snip", "ctrl+alt+s")).title(),
+            (icon("md.crop_free"), tr("capture.region"),
+             tr("capture.region.desc"),
+             str(st.get("hotkey_snip", "ctrl+alt+s")).title(),
              self.regionRequested),
-            (icon("md.fullscreen"), "Full screen", "Capture an entire monitor",
-             str(s.get("hotkey_fullscreen", "ctrl+alt+f")).title(),
+            (icon("md.fullscreen"), tr("capture.fullscreen"),
+             tr("capture.fullscreen.desc"),
+             str(st.get("hotkey_fullscreen", "ctrl+alt+f")).title(),
              self.fullscreenRequested),
-            (icon("md.web_asset"), "Window", "Capture the window under the cursor",
-             str(s.get("hotkey_window", "ctrl+alt+w")).title(),
+            (icon("md.web_asset"), tr("capture.window"),
+             tr("capture.window.desc"),
+             str(st.get("hotkey_window", "ctrl+alt+w")).title(),
              self.windowRequested),
-            (icon("md.videocam"), "Record screen", "Region or full-screen video + audio",
-             str(s.get("hotkey_record", "ctrl+alt+r")).title(),
+            (icon("md.videocam"), tr("capture.record"),
+             tr("capture.record.desc"),
+             str(st.get("hotkey_record", "ctrl+alt+r")).title(),
              self.recordRequested),
+            (icon("md.pin"), tr("capture.pin"),
+             tr("capture.pin.desc"), "—", self.pinRequested),
         ]
         for i, (ic, title, sub, hotkey, sig) in enumerate(cards):
             f = _card()
@@ -85,7 +102,7 @@ class CapturePage(QWidget):
             ss.setObjectName("muted")
             ss.setWordWrap(True)
             v.addWidget(ss)
-            btn = QPushButton("Start")
+            btn = QPushButton(tr("common.start"))
             btn.setProperty("variant", "primary")
             btn.clicked.connect(sig.emit)
             v.addWidget(btn)
@@ -93,7 +110,7 @@ class CapturePage(QWidget):
         lay.addLayout(grid)
 
         lay.addStretch(1)
-        rt = QLabel("Recent captures")
+        rt = QLabel(tr("capture.recent"))
         rt.setObjectName("cardTitle")
         lay.addWidget(rt)
         self.recent = QListWidget()
@@ -107,7 +124,6 @@ class CapturePage(QWidget):
         lay.addWidget(self.recent)
 
     def refresh_recent(self):
-        import time
         files = []
         for root in (paths.screenshots_dir(), paths.recordings_dir(),
                      paths.exports_dir()):
@@ -143,7 +159,7 @@ class RecordPage(QWidget):
         lay.setContentsMargins(20, 18, 20, 14)
         lay.setSpacing(12)
 
-        t = QLabel("Record your screen")
+        t = QLabel(tr("record.title"))
         t.setObjectName("heroTitle")
         lay.addWidget(t)
 
@@ -154,60 +170,61 @@ class RecordPage(QWidget):
         g.setHorizontalSpacing(16)
         g.setVerticalSpacing(10)
 
-        g.addWidget(QLabel("Source"), 0, 0)
+        g.addWidget(QLabel(tr("record.source")), 0, 0)
         self.source = QComboBox()
-        self.source.addItems(["Full screen", "Selected region"])
+        self.source.addItem(tr("record.source.full"))
+        self.source.addItem(tr("record.source.region"))
         g.addWidget(self.source, 0, 1)
-        g.addWidget(QLabel("Monitor"), 0, 2)
+        g.addWidget(QLabel(tr("record.monitor")), 0, 2)
         self.monitor = QComboBox()
         for idx, label, geo in capture.monitor_list():
             self.monitor.addItem(label)
         g.addWidget(self.monitor, 0, 3)
-        g.addWidget(QLabel("Frame rate"), 1, 0)
+        g.addWidget(QLabel(tr("record.fps")), 1, 0)
         self.fps = QComboBox()
         self.fps.addItems(["15", "24", "30", "60"])
         self.fps.setCurrentText(str(s.get("rec_fps", 30)))
         g.addWidget(self.fps, 1, 1)
-        g.addWidget(QLabel("Audio"), 1, 2)
+        g.addWidget(QLabel(tr("record.audio")), 1, 2)
         self.audio = QComboBox()
-        self.audio.addItem("No audio", "none")
-        self.audio.addItem("Microphone", "mic")
-        self.audio.addItem("System sound", "system")
-        self.audio.addItem("Mic + System", "both")
+        self.audio.addItem(tr("audio.none"), "none")
+        self.audio.addItem(tr("audio.mic"), "mic")
+        self.audio.addItem(tr("audio.system"), "system")
+        self.audio.addItem(tr("audio.both"), "both")
         aidx = {"none": 0, "mic": 1, "system": 2, "both": 3}
         self.audio.setCurrentIndex(aidx.get(s.get("rec_audio", "none"), 0))
         g.addWidget(self.audio, 1, 3)
-        g.addWidget(QLabel("Quality"), 2, 0)
+        g.addWidget(QLabel(tr("record.quality")), 2, 0)
         self.quality = QComboBox()
         for q_ in ("high", "medium", "low"):
-            self.quality.addItem(q_.capitalize(), q_)
+            self.quality.addItem(tr(f"quality.{q_}"), q_)
         self.quality.setCurrentIndex({"high": 0, "medium": 1, "low": 2}
                                      .get(s.get("rec_quality", "medium"), 1))
         g.addWidget(self.quality, 2, 1)
-        g.addWidget(QLabel("Countdown"), 2, 2)
+        g.addWidget(QLabel(tr("record.countdown")), 2, 2)
         self.countdown = QSpinBox()
         self.countdown.setRange(0, 10)
         self.countdown.setSuffix(" s")
         self.countdown.setValue(int(s.get("rec_countdown", 3)))
         g.addWidget(self.countdown, 2, 3)
-        self.cursor_cb = QCheckBox("Highlight mouse cursor")
+        self.cursor_cb = QCheckBox(tr("record.cursor"))
         self.cursor_cb.setChecked(bool(s.get("rec_cursor_marker", True)))
         g.addWidget(self.cursor_cb, 3, 0, 1, 2)
         v.addLayout(g)
 
-        self.start_btn = QPushButton("  ●  Start recording")
+        self.start_btn = QPushButton(tr("record.start"))
         self.start_btn.setProperty("variant", "primary")
         self.start_btn.setFixedHeight(44)
         self.start_btn.clicked.connect(self._emit_start)
         v.addWidget(self.start_btn)
         lay.addWidget(f)
 
-        self.state_label = QLabel("Ready")
+        self.state_label = QLabel(tr("state.ready"))
         self.state_label.setObjectName("muted")
         lay.addWidget(self.state_label)
 
         lay.addStretch(1)
-        rt = QLabel("Recent recordings")
+        rt = QLabel(tr("record.recent"))
         rt.setObjectName("cardTitle")
         lay.addWidget(rt)
         self.recent = QListWidget()
@@ -245,7 +262,7 @@ class RecordPage(QWidget):
         s.set("rec_countdown", int(self.countdown.value()))
         s.set("rec_cursor_marker", self.cursor_cb.isChecked())
         self.startRequested.emit({
-            "source": self.source.currentText(),
+            "source": "full" if self.source.currentIndex() == 0 else "region",
             "monitor": self.monitor.currentIndex(),
             "fps": int(self.fps.currentText()),
             "audio": self.audio.currentData(),
@@ -255,13 +272,23 @@ class RecordPage(QWidget):
         })
 
     def set_state(self, state: str, elapsed: float = 0.0, extra: str = ""):
-        labels = {
-            "idle": "Ready",
-            "recording": f"● Recording  {format_duration(elapsed)}",
-            "paused": f"⏸ Paused  {format_duration(elapsed)}",
-            "processing": "Processing video…",
-        }
-        self.state_label.setText(labels.get(state, state) + (f"  {extra}" if extra else ""))
+        if state == "recording":
+            self.state_label.setText(trf("state.recording",
+                                         t=_fmt_time(elapsed)))
+        elif state == "paused":
+            self.state_label.setText(trf("state.paused", t=_fmt_time(elapsed)))
+        elif state == "processing":
+            self.state_label.setText(tr("state.processing")
+                                     + (f"  {extra}" if extra else ""))
+        else:
+            self.state_label.setText(tr("state.ready"))
+
+
+def _fmt_time(seconds: float) -> str:
+    s = max(0, int(seconds))
+    m, sec = divmod(s, 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
 
 
 class SettingsPage(QWidget):
@@ -280,7 +307,7 @@ class SettingsPage(QWidget):
         lay.setSpacing(12)
         scroll.setWidget(body)
 
-        t = QLabel("Settings")
+        t = QLabel(tr("settings.title"))
         t.setObjectName("heroTitle")
         lay.addWidget(t)
 
@@ -288,9 +315,9 @@ class SettingsPage(QWidget):
         f = _card()
         v = QVBoxLayout(f)
         v.setContentsMargins(16, 12, 16, 12)
-        v.addWidget(QLabel("General"))
+        v.addWidget(QLabel(tr("settings.general")))
         row = QHBoxLayout()
-        row.addWidget(QLabel("Save folder"))
+        row.addWidget(QLabel(tr("settings.savefolder")))
         self.save_dir_edit = QLineEdit(str(s.get("save_dir") or paths.default_save_dir()))
         browse = QPushButton("…")
         browse.setFixedWidth(36)
@@ -298,24 +325,35 @@ class SettingsPage(QWidget):
         row.addWidget(self.save_dir_edit, 1)
         row.addWidget(browse)
         v.addLayout(row)
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItem("Dark", "dark")
-        self.theme_combo.addItem("Light", "light")
-        self.theme_combo.setCurrentText(
-            "Dark" if s.get("theme") == "dark" else "Light")
-        self.theme_combo.currentIndexChanged.connect(self._apply_theme)
+
         row2 = QHBoxLayout()
-        row2.addWidget(QLabel("Theme"))
-        row2.addWidget(self.theme_combo)
+        row2.addWidget(QLabel(tr("settings.language")))
+        self.lang_combo = QComboBox()
+        self.lang_combo.addItem("English", "en")
+        self.lang_combo.addItem("العربية", "ar")
+        self.lang_combo.setCurrentIndex(0 if s.get("language") == "en" else 1)
+        self.lang_combo.currentIndexChanged.connect(self._change_language)
+        row2.addWidget(self.lang_combo)
         row2.addStretch(1)
         v.addLayout(row2)
-        self.tray_cb = QCheckBox("Close button minimizes to tray")
+
+        row3 = QHBoxLayout()
+        row3.addWidget(QLabel(tr("settings.theme")))
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItem(tr("theme.dark"), "dark")
+        self.theme_combo.addItem(tr("theme.light"), "light")
+        self.theme_combo.setCurrentIndex(0 if s.get("theme") == "dark" else 1)
+        self.theme_combo.currentIndexChanged.connect(self._apply_theme)
+        row3.addWidget(self.theme_combo)
+        row3.addStretch(1)
+        v.addLayout(row3)
+        self.tray_cb = QCheckBox(tr("settings.tray"))
         self.tray_cb.setChecked(bool(s.get("close_to_tray")))
-        self.autocopy_cb = QCheckBox("Copy every capture to clipboard automatically")
+        self.autocopy_cb = QCheckBox(tr("settings.autocopy"))
         self.autocopy_cb.setChecked(bool(s.get("auto_copy")))
-        self.autoeditor_cb = QCheckBox("Open editor right after each capture")
+        self.autoeditor_cb = QCheckBox(tr("settings.autoeditor"))
         self.autoeditor_cb.setChecked(bool(s.get("auto_open_editor")))
-        self.autostart_cb = QCheckBox("Start SnapForge when Windows starts")
+        self.autostart_cb = QCheckBox(tr("settings.autostart"))
         self.autostart_cb.setChecked(bool(s.get("autostart")))
         for cb in (self.tray_cb, self.autocopy_cb, self.autoeditor_cb,
                    self.autostart_cb):
@@ -327,16 +365,16 @@ class SettingsPage(QWidget):
         f = _card()
         v = QVBoxLayout(f)
         v.setContentsMargins(16, 12, 16, 12)
-        v.addWidget(QLabel("Screenshots"))
+        v.addWidget(QLabel(tr("settings.screenshots")))
         row = QHBoxLayout()
-        row.addWidget(QLabel("Format"))
+        row.addWidget(QLabel(tr("settings.format")))
         self.fmt_combo = QComboBox()
-        self.fmt_combo.addItem("PNG (lossless)", "png")
-        self.fmt_combo.addItem("JPEG (smaller)", "jpg")
+        self.fmt_combo.addItem(tr("fmt.png"), "png")
+        self.fmt_combo.addItem(tr("fmt.jpg"), "jpg")
         self.fmt_combo.setCurrentIndex(0 if s.get("img_format") == "png" else 1)
         self.fmt_combo.currentIndexChanged.connect(self._save_shots)
         row.addWidget(self.fmt_combo)
-        row.addWidget(QLabel("JPEG quality"))
+        row.addWidget(QLabel(tr("settings.jpgq")))
         self.jpg_slider = QSlider(Qt.Horizontal)
         self.jpg_slider.setRange(50, 100)
         self.jpg_slider.setValue(int(s.get("jpg_quality", 92)))
@@ -349,39 +387,40 @@ class SettingsPage(QWidget):
         f = _card()
         v = QVBoxLayout(f)
         v.setContentsMargins(16, 12, 16, 12)
-        v.addWidget(QLabel("Recording defaults"))
+        v.addWidget(QLabel(tr("settings.recdefaults")))
         g = QGridLayout()
-        g.addWidget(QLabel("Frame rate"), 0, 0)
+        g.addWidget(QLabel(tr("record.fps")), 0, 0)
         self.rec_fps = QComboBox()
         self.rec_fps.addItems(["15", "24", "30", "60"])
         self.rec_fps.setCurrentText(str(s.get("rec_fps", 30)))
         self.rec_fps.currentTextChanged.connect(self._save_rec)
         g.addWidget(self.rec_fps, 0, 1)
-        g.addWidget(QLabel("Audio"), 0, 2)
+        g.addWidget(QLabel(tr("record.audio")), 0, 2)
         self.rec_audio = QComboBox()
-        for label, data in (("No audio", "none"), ("Microphone", "mic"),
-                            ("System sound", "system"), ("Mic + System", "both")):
+        for label, data in ((tr("audio.none"), "none"), (tr("audio.mic"), "mic"),
+                            (tr("audio.system"), "system"),
+                            (tr("audio.both"), "both")):
             self.rec_audio.addItem(label, data)
-        idx = {v: i for i, v in enumerate(["none", "mic", "system", "both"])}
-        self.rec_audio.setCurrentIndex(idx.get(s.get("rec_audio", "none"), 0))
+        aidx = {"none": 0, "mic": 1, "system": 2, "both": 3}
+        self.rec_audio.setCurrentIndex(aidx.get(s.get("rec_audio", "none"), 0))
         self.rec_audio.currentIndexChanged.connect(self._save_rec)
         g.addWidget(self.rec_audio, 0, 3)
-        g.addWidget(QLabel("Quality"), 1, 0)
+        g.addWidget(QLabel(tr("record.quality")), 1, 0)
         self.rec_quality = QComboBox()
         for q_ in ("high", "medium", "low"):
-            self.rec_quality.addItem(q_.capitalize(), q_)
+            self.rec_quality.addItem(tr(f"quality.{q_}"), q_)
         qi = {"high": 0, "medium": 1, "low": 2}
         self.rec_quality.setCurrentIndex(qi.get(s.get("rec_quality", "medium"), 1))
         self.rec_quality.currentIndexChanged.connect(self._save_rec)
         g.addWidget(self.rec_quality, 1, 1)
-        g.addWidget(QLabel("Countdown"), 1, 2)
+        g.addWidget(QLabel(tr("record.countdown")), 1, 2)
         self.rec_countdown = QSpinBox()
         self.rec_countdown.setRange(0, 10)
         self.rec_countdown.setSuffix(" s")
         self.rec_countdown.setValue(int(s.get("rec_countdown", 3)))
         self.rec_countdown.valueChanged.connect(self._save_rec)
         g.addWidget(self.rec_countdown, 1, 3)
-        self.rec_cursor = QCheckBox("Highlight mouse cursor in recordings")
+        self.rec_cursor = QCheckBox(tr("record.cursor"))
         self.rec_cursor.setChecked(bool(s.get("rec_cursor_marker", True)))
         self.rec_cursor.toggled.connect(self._save_rec)
         g.addWidget(self.rec_cursor, 2, 0, 1, 2)
@@ -392,16 +431,15 @@ class SettingsPage(QWidget):
         f = _card()
         v = QVBoxLayout(f)
         v.setContentsMargins(16, 12, 16, 12)
-        v.addWidget(QLabel("Global hotkeys (work system-wide on Windows)"))
+        v.addWidget(QLabel(tr("settings.hotkeys")))
         self.hotkey_edits = {}
-        pairs = [("snip", "Region snip"), ("fullscreen", "Full screen"),
-                 ("window", "Window capture"), ("record", "Record"),
-                 ("stop", "Stop recording")]
-        for key, label in pairs:
+        pairs = [("snip", "hotkey.snip"), ("fullscreen", "hotkey.fullscreen"),
+                 ("window", "hotkey.window"), ("record", "hotkey.record"),
+                 ("stop", "hotkey.stop")]
+        for key, label_key in pairs:
             row = QHBoxLayout()
-            row.addWidget(QLabel(label))
+            row.addWidget(QLabel(tr(label_key)))
             edit = QKeySequenceEdit()
-            from PySide6.QtGui import QKeySequence
             edit.setKeySequence(QKeySequence(str(s.get(f"hotkey_{key}", ""))))
             edit.editingFinished.connect(
                 lambda k=key, e=edit: self._save_hotkey(k, e))
@@ -415,10 +453,8 @@ class SettingsPage(QWidget):
         f = _card()
         v = QVBoxLayout(f)
         v.setContentsMargins(16, 12, 16, 12)
-        v.addWidget(QLabel("About"))
-        about = QLabel(
-            f"{APP_NAME} {APP_VERSION} — Capture. Record. Edit. All in one.\n"
-            "Built with PySide6, OpenCV, mss and ffmpeg.")
+        v.addWidget(QLabel(tr("settings.about")))
+        about = QLabel(trf("about.text", app=APP_NAME, v=APP_VERSION))
         about.setObjectName("muted")
         about.setWordWrap(True)
         v.addWidget(about)
@@ -426,11 +462,16 @@ class SettingsPage(QWidget):
         lay.addStretch(1)
 
     def _browse_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "Choose save folder",
-                                             self.save_dir_edit.text() or str(paths.default_save_dir()))
+        d = QFileDialog.getExistingDirectory(self, tr("settings.savefolder"),
+                                             self.save_dir_edit.text()
+                                             or str(paths.default_save_dir()))
         if d:
             self.save_dir_edit.setText(d)
             get_settings().set("save_dir", d)
+
+    def _change_language(self):
+        get_settings().set("language", self.lang_combo.currentData())
+        QMessageBox.information(self, APP_NAME, tr("settings.restart_hint"))
 
     def _apply_theme(self):
         get_settings().set("theme", self.theme_combo.currentData())

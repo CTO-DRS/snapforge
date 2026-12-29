@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QWidget, QLabel, QHBoxLayout, QToolButton,
                                QFrame, QApplication)
 
 from app.core import capture
+from app.i18n import tr
 from app.utils.settings import get_settings
 from app.ui.theme import PALETTES
 
@@ -47,7 +48,7 @@ class CountdownOverlay(QWidget):
             p.setPen(QColor(255, 255, 255, 160))
             sub = self.rect().adjusted(0, 130, 0, 0)
             p.drawText(sub, Qt.AlignHCenter | Qt.AlignTop,
-                       "Recording starts — Esc to cancel")
+                       tr("countdown.hint"))
 
     def _tick(self):
         if self._n is None:

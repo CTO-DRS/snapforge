@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
 
 from app import APP_NAME
 from app.utils import paths
+from app.i18n import tr, trf
 from app.utils.tools import format_size, copy_pixmap_to_clipboard
 from app.ui.theme import icon
 
@@ -77,20 +78,21 @@ class GalleryPage(QWidget):
         lay.setSpacing(10)
 
         top = QHBoxLayout()
-        title = QLabel("Gallery")
+        title = QLabel(tr("gallery.title"))
         title.setObjectName("heroTitle")
         top.addWidget(title)
         top.addStretch(1)
         self.filter = QComboBox()
-        self.filter.addItems(["All", "Screenshots", "Recordings", "Exports"])
+        self.filter.addItems([tr("filter.all"), tr("filter.screenshots"),
+                              tr("filter.recordings"), tr("filter.exports")])
         self.filter.currentIndexChanged.connect(self.refresh)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search…")
+        self.search.setPlaceholderText(tr("gallery.search"))
         self.search.setFixedWidth(200)
         self.search.textChanged.connect(self.refresh)
-        self.refresh_btn = QPushButton(icon("md.refresh"), "Refresh")
+        self.refresh_btn = QPushButton(icon("md.refresh"), tr("gallery.refresh"))
         self.refresh_btn.clicked.connect(self.refresh)
-        self.folder_btn = QPushButton(icon("md.folder_open"), "Open folder")
+        self.folder_btn = QPushButton(icon("md.folder_open"), tr("gallery.open_folder"))
         self.folder_btn.clicked.connect(self._open_folder)
         for w in (self.filter, self.search, self.refresh_btn, self.folder_btn):
             top.addWidget(w)
@@ -116,11 +118,14 @@ class GalleryPage(QWidget):
         if self._loader is not None:
             self._loader.stop_flag = True
             self._loader = None
-        roots = {"All": [paths.screenshots_dir(), paths.recordings_dir(),
-                         paths.exports_dir()],
-                 "Screenshots": [paths.screenshots_dir()],
-                 "Recordings": [paths.recordings_dir()],
-                 "Exports": [paths.exports_dir()]}[self.filter.currentText()]
+        roots_by_index = [
+            [paths.screenshots_dir(), paths.recordings_dir(),
+             paths.exports_dir()],
+            [paths.screenshots_dir()],
+            [paths.recordings_dir()],
+            [paths.exports_dir()],
+        ]
+        roots = roots_by_index[self.filter.currentIndex()]
         q = self.search.text().strip().lower()
         files = []
         for root in roots:
@@ -139,7 +144,7 @@ class GalleryPage(QWidget):
             it.setData(Qt.ItemDataRole.UserRole, str(f))
             it.setToolTip(f"{f.name}\n{format_size(self._size(f))}")
             self.list.addItem(it)
-        self.status.setText(f"{len(files)} files")
+        self.status.setText(trf("gallery.files", n=len(files)))
         if files:
             self._loader_signals = _LoaderSignals()
             self._loader_signals.thumb.connect(self._set_thumb)
@@ -182,65 +187,67 @@ class GalleryPage(QWidget):
             return
         menu = QMenu(self)
         ext = Path(path).suffix.lower()
-        a_open = menu.addAction(icon("md.open_in_new"), "Open")
+        a_open = menu.addAction(icon("md.open_in_new"), tr("gallery.open"))
         if ext in IMG_EXTS and self.open_image_cb:
-            a_edit = menu.addAction(icon("md.edit"), "Edit in editor")
+            a_edit = menu.addAction(icon("md.edit"), tr("gallery.edit_editor"))
         if ext in VID_EXTS and self.open_video_cb:
-            a_vedit = menu.addAction(icon("md.videocam"), "Open in video editor")
+            a_vedit = menu.addAction(icon("md.videocam"), tr("gallery.open_veditor"))
         if ext in IMG_EXTS:
-            a_copy = menu.addAction(icon("md.content_copy"), "Copy image")
-        a_reveal = menu.addAction(icon("md.folder"), "Reveal in folder")
-        a_rename = menu.addAction(icon("md.edit"), "Rename")
-        a_cpath = menu.addAction(icon("md.link"), "Copy path")
+            a_copy = menu.addAction(icon("md.content_copy"), tr("gallery.copy_image"))
+        a_reveal = menu.addAction(icon("md.folder"), tr("gallery.reveal"))
+        a_rename = menu.addAction(icon("md.edit"), tr("gallery.rename"))
+        a_cpath = menu.addAction(icon("md.link"), tr("gallery.copy_path"))
         menu.addSeparator()
-        a_del = menu.addAction(icon("md.delete"), "Delete")
+        a_del = menu.addAction(icon("md.delete"), tr("gallery.delete"))
         chosen = menu.exec(self.list.mapToGlobal(pos))
         if chosen is None:
             return
         if chosen == a_open:
             from app.utils.tools import open_path
             open_path(path)
-        elif chosen.name == "Edit in editor":
+        elif chosen.name == tr("gallery.edit_editor"):
             self.open_image_cb(path)
-        elif chosen.name == "Open in video editor":
+        elif chosen.name == tr("gallery.open_veditor"):
             self.open_video_cb(path)
-        elif chosen.name == "Copy image":
+        elif chosen.name == tr("gallery.copy_image"):
             from app.utils.tools import load_pixmap
             pm = load_pixmap(path)
             if pm:
                 copy_pixmap_to_clipboard(pm)
-        elif chosen.name == "Reveal in folder":
+        elif chosen.name == tr("gallery.reveal"):
             from app.utils.tools import reveal_in_explorer
             reveal_in_explorer(path)
-        elif chosen.name == "Copy path":
+        elif chosen.name == tr("gallery.copy_path"):
             QApplication.clipboard().setText(path)
-        elif chosen.name == "Rename":
+        elif chosen.name == tr("gallery.rename"):
             self._rename(path)
-        elif chosen.name == "Delete":
+        elif chosen.name == tr("gallery.delete"):
             self._delete(path)
 
     def _rename(self, path):
         old = Path(path)
-        name, ok = QInputDialog.getText(self, "Rename", "New name:",
-                                        text=old.name)
+        name, ok = QInputDialog.getText(self, tr("gallery.rename"),
+                                        tr("gallery.new_name"), text=old.name)
         if ok and name and name != old.name:
             try:
                 new = old.with_name(name)
                 old.rename(new)
                 self.refresh()
             except Exception as ex:
-                QMessageBox.warning(self, APP_NAME, f"Rename failed:\n{ex}")
+                QMessageBox.warning(self, APP_NAME,
+                                trf("gallery.rename_failed", err=ex))
 
     def _delete(self, path):
         r = QMessageBox.question(
-            self, APP_NAME, f"Delete {Path(path).name}?",
+            self, APP_NAME,
+            trf("gallery.delete_q", name=Path(path).name),
             QMessageBox.Yes | QMessageBox.No)
         if r == QMessageBox.Yes:
             try:
                 os.unlink(path)
                 self.refresh()
             except Exception as ex:
-                QMessageBox.warning(self, APP_NAME, f"Delete failed:\n{ex}")
+                QMessageBox.warning(self, APP_NAME, trf("gallery.delete_failed", err=ex))
 
     def _open_folder(self):
         from app.utils.tools import open_path

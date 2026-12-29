@@ -236,6 +236,32 @@ def main():
     shot(win, "11_light_theme.png")
     apply_theme(app, "dark")
 
+    # ---- 12) Arabic RTL UI ----
+    from app.utils.settings import get_settings as _gs
+    from app.i18n import apply_language
+    _gs().set("language", "ar")
+    apply_language(app)
+    win_ar = MainWindow()
+    win_ar.resize(1000, 650)
+    win_ar.capture_page.refresh_recent()
+    shot(win_ar, "12_ar_capture_home.png")
+    win_ar.sidebar.setCurrentRow(1)
+    shot(win_ar, "13_ar_record.png")
+    win_ar.sidebar.setCurrentRow(3)
+    shot(win_ar, "14_ar_settings.png")
+    win_ar.close()
+    _gs().set("language", "en")
+    apply_language(app)
+
+    # ---- 13) pin window over fake desktop ----
+    from app.ui.pin_window import PinWindow
+    pin = PinWindow(QImage(str(shots_dir / "Snap_20261229_140208.png")))
+    pin.move(420, 260)
+    pin.show()
+    app.processEvents()
+    shot(pin, "15_pin_window.png")
+    pin.close()
+
     win.close()
     ed.close()
     ve.close()

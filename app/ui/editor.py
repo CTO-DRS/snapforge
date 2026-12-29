@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QMainWindow, QGraphicsView, QGraphicsScene,
                                QApplication, QInputDialog)
 
 from app import APP_NAME
+from app.i18n import tr, trf
 from app.utils import paths
 from app.utils.settings import get_settings
 from app.utils.tools import copy_pixmap_to_clipboard, timestamp_str
@@ -24,17 +25,17 @@ from app.ui.theme import icon, PALETTES
 
 
 TOOLS = [
-    ("pen", "md.create", "Pen — drag to draw"),
-    ("marker", "md.highlight", "Highlighter — translucent strokes"),
-    ("line", "md.show_chart", "Line"),
-    ("arrow", "md.arrow_forward", "Arrow"),
-    ("rect", "md.crop_square", "Rectangle"),
-    ("ellipse", "md.radio_button_unchecked", "Ellipse"),
-    ("text", "md.text_format", "Text — click to type, Esc to finish"),
-    ("num", "md.looks_one", "Step numbers — click to place"),
-    ("blur", "md.blur_on", "Blur region — drag a rectangle"),
-    ("pixel", "md.grid_on", "Pixelate region — drag a rectangle"),
-    ("crop", "md.crop_free", "Crop — drag a rectangle, then Apply"),
+    ("pen", "md.create", "tool.pen.hint"),
+    ("marker", "md.highlight", "tool.marker.hint"),
+    ("line", "md.show_chart", "tool.line.hint"),
+    ("arrow", "md.arrow_forward", "tool.arrow.hint"),
+    ("rect", "md.crop_square", "tool.rect.hint"),
+    ("ellipse", "md.radio_button_unchecked", "tool.ellipse.hint"),
+    ("text", "md.text_format", "tool.text.hint"),
+    ("num", "md.looks_one", "tool.num.hint"),
+    ("blur", "md.blur_on", "tool.blur.hint"),
+    ("pixel", "md.grid_on", "tool.pixel.hint"),
+    ("crop", "md.crop_free", "tool.crop.hint"),
 ]
 
 PRESET_COLORS = ["#ff4d5e", "#ffb020", "#22c3ae", "#3aa0ff", "#7c5cff",
@@ -386,7 +387,7 @@ class Canvas(QGraphicsView):
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(6)
         apply_b = QToolButton()
-        apply_b.setText("Apply crop ✓")
+        apply_b.setText(tr("editor.crop_apply"))
         apply_b.setStyleSheet(
             f"background:{PALETTES[get_settings().get('theme')]['accent2']};color:#fff;"
             "border-radius:6px;padding:6px 14px;font-weight:600;")
@@ -669,24 +670,30 @@ class EditorWindow(QMainWindow):
         tb.setMovable(False)
         tb.setIconSize(QSize(18, 18))
         self.addToolBar(tb)
-        self.undo_btn = self._act(tb, "md.undo", "Undo (Ctrl+Z)",
+        self.undo_btn = self._act(tb, "md.undo", tr("editor.undo"),
                                   self.canvas.undo)
-        self.redo_btn = self._act(tb, "md.redo", "Redo (Ctrl+Y)",
+        self.redo_btn = self._act(tb, "md.redo", tr("editor.redo"),
                                   self.canvas.redo)
         tb.addSeparator()
-        self._act(tb, "md.rotate_left", "Rotate left", lambda: self.canvas.rotate(False))
-        self._act(tb, "md.rotate_right", "Rotate right", lambda: self.canvas.rotate(True))
-        self._act(tb, "md.flip", "Flip horizontal", lambda: self.canvas.flip(True))
-        self._act(tb, "md.flip", "Flip vertical", lambda: self.canvas.flip(False))
-        resize = self._act(tb, "md.aspect_ratio", "Resize…", self._resize_dialog)
+        self._act(tb, "md.rotate_left", tr("editor.rotate_l"),
+                  lambda: self.canvas.rotate(False))
+        self._act(tb, "md.rotate_right", tr("editor.rotate_r"),
+                  lambda: self.canvas.rotate(True))
+        self._act(tb, "md.flip", tr("editor.flip_h"), lambda: self.canvas.flip(True))
+        self._act(tb, "md.flip", tr("editor.flip_v"), lambda: self.canvas.flip(False))
+        self._act(tb, "md.aspect_ratio", tr("editor.resize"), self._resize_dialog)
         tb.addSeparator()
-        self._act(tb, "md.zoom_out", "Zoom out", lambda: self.canvas.zoom(0.8))
-        self._act(tb, "md.fullscreen", "Fit to window", self.canvas.fit)
-        self._act(tb, "md.zoom_in", "Zoom in", lambda: self.canvas.zoom(1.25))
+        self._act(tb, "md.zoom_out", tr("editor.zoom_out"),
+                  lambda: self.canvas.zoom(0.8))
+        self._act(tb, "md.fullscreen", tr("editor.fit"), self.canvas.fit)
+        self._act(tb, "md.zoom_in", tr("editor.zoom_in"),
+                  lambda: self.canvas.zoom(1.25))
         tb.addSeparator()
-        self._act(tb, "md.content_copy", "Copy image (Ctrl+Shift+C)", self.copy_image)
-        self._act(tb, "md.save", "Save (Ctrl+S)", self.save_image)
-        saveas = self._act(tb, "md.save", "Save as…", self.save_image_as)
+        self._act(tb, "md.content_copy", tr("editor.copy"), self.copy_image)
+        self._act(tb, "md.save", tr("editor.save"), self.save_image)
+        self._act(tb, "md.save", tr("editor.save_as"), self.save_image_as)
+        self._act(tb, "md.pin", tr("editor.pin"), self.pin_image)
+        self._act(tb, "md.content_paste", tr("editor.paste"), self.paste_image)
 
         # color swatches in a widget row at right of toolbar
         spacer = QWidget()
@@ -702,21 +709,21 @@ class EditorWindow(QMainWindow):
             tb.addWidget(b)
         custom = QToolButton()
         custom.setText("🎨")
-        custom.setToolTip("Custom color…")
+        custom.setToolTip(tr("editor.custom_color"))
         custom.clicked.connect(self._pick_color)
         tb.addWidget(custom)
         self.size_slider = QSlider(Qt.Horizontal)
         self.size_slider.setRange(2, 24)
         self.size_slider.setValue(4)
         self.size_slider.setFixedWidth(120)
-        self.size_slider.setToolTip("Stroke size")
+        self.size_slider.setToolTip(tr("editor.size_tip"))
         self.size_slider.valueChanged.connect(
             lambda v: setattr(self, "size", v))
         tb.addWidget(self.size_slider)
         filled = QToolButton()
-        filled.setText("Fill")
+        filled.setText(tr("editor.fill"))
         filled.setCheckable(True)
-        filled.setToolTip("Fill shapes")
+        filled.setToolTip(tr("editor.fill_tip"))
         filled.toggled.connect(lambda v: setattr(self, "fill_shapes", v))
         self.fill_shapes = False
         tb.addWidget(filled)
@@ -727,9 +734,9 @@ class EditorWindow(QMainWindow):
         tb.setIconSize(QSize(20, 20))
         self.addToolBar(Qt.LeftToolBarArea, tb)
         self._tool_actions = {}
-        for key, ico, tip in TOOLS:
-            a = QAction(icon(ico), key.capitalize(), self)
-            a.setToolTip(tip)
+        for key, ico, tip_key in TOOLS:
+            a = QAction(icon(ico), tr(f"tool.{key}"), self)
+            a.setToolTip(tr(tip_key))
             a.setCheckable(True)
             a.triggered.connect(lambda _=False, k=key: self.set_tool(k))
             tb.addAction(a)
@@ -777,25 +784,47 @@ class EditorWindow(QMainWindow):
             return
         w, h = self.canvas.base.width(), self.canvas.base.height()
         pct, ok = QInputDialog.getInt(
-            self, "Resize", f"Scale % (current {w}×{h})", 100, 10, 400)
+            self, tr("editor.resize_title"),
+            trf("editor.resize_q", w=w, h=h), 100, 10, 400)
         if ok and pct != 100:
             self.canvas.scale_image(pct / 100.0)
 
     def sync_status(self):
         if self.canvas.base is None:
-            self.statusBar().showMessage("No image")
+            self.statusBar().showMessage(tr("editor.no_image"))
             return
         z = self.canvas.transform().m11() * 100
-        tool = next((tip for k, _i, tip in TOOLS if k == self.tool), "")
+        hint = next((tr(tip_key) for k, _i, tip_key in TOOLS
+                     if k == self.tool), "")
         self.statusBar().showMessage(
             f"{self.canvas.base.width()} × {self.canvas.base.height()}   |   "
-            f"Zoom {z:.0f}%   |   {tool}")
+            f"Zoom {z:.0f}%   |   {hint}")
 
     # ---------- output ----------
     def copy_image(self):
         img = self.canvas.export_image()
         if img is not None and copy_pixmap_to_clipboard(img):
-            self.statusBar().showMessage("Copied to clipboard", 3000)
+            self.statusBar().showMessage(tr("editor.copied"), 3000)
+
+    def pin_image(self):
+        img = self.canvas.export_image()
+        if img is None:
+            return
+        from app.ui.pin_window import PinWindow
+        pin = PinWindow(img)
+        pin.show()
+
+    def paste_image(self):
+        from PySide6.QtWidgets import QApplication
+        cb = QApplication.clipboard()
+        img = cb.image()
+        if img is None or img.isNull():
+            self.statusBar().showMessage(tr("editor.no_image"), 3000)
+            return
+        w = EditorWindow(img)
+        w.saved.connect(self.saved)
+        w.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        w.showMaximized()
 
     def _suggest_path(self):
         fmt = get_settings().get("img_format", "png")
@@ -813,11 +842,12 @@ class EditorWindow(QMainWindow):
             self.canvas._dirty = False
             self.canvas._undo.clear()
             self.canvas._redo.clear()
-            self.setWindowTitle(f"{APP_NAME} — Editor — {path.name}")
-            self.statusBar().showMessage(f"Saved: {path.name}", 4000)
+            self.setWindowTitle(f"{APP_NAME} — {tr('editor.title')} — {path.name}")
+            self.statusBar().showMessage(
+                trf("editor.saved", name=path.name), 4000)
             self.saved.emit(str(path))
         else:
-            QMessageBox.warning(self, APP_NAME, "Could not save the image.")
+            QMessageBox.warning(self, APP_NAME, tr("editor.save_fail"))
         return ok
 
     def save_image_as(self):
@@ -836,18 +866,19 @@ class EditorWindow(QMainWindow):
             self.canvas._dirty = False
             self.canvas._undo.clear()
             self.canvas._redo.clear()
-            self.setWindowTitle(f"{APP_NAME} — Editor — {Path(path).name}")
-            self.statusBar().showMessage(f"Saved: {path}", 4000)
+            self.setWindowTitle(f"{APP_NAME} — {tr('editor.title')} — {Path(path).name}")
+            self.statusBar().showMessage(
+                trf("editor.saved", name=Path(path).name), 4000)
             self.saved.emit(path)
         else:
-            QMessageBox.warning(self, APP_NAME, "Could not save the image.")
+            QMessageBox.warning(self, APP_NAME, tr("editor.save_fail"))
         return True
 
     def closeEvent(self, e):
         if self.canvas.is_dirty():
             box = QMessageBox(self)
             box.setWindowTitle(APP_NAME)
-            box.setText("Save changes before closing?")
+            box.setText(tr("editor.close_q"))
             save = box.addButton(QMessageBox.StandardButton.Save)
             discard = box.addButton(QMessageBox.StandardButton.Discard)
             cancel = box.addButton(QMessageBox.StandardButton.Cancel)

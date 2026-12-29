@@ -21,7 +21,9 @@ def build_qss(theme: str = "dark") -> str:
     c = PALETTES.get(theme, PALETTES["dark"])
     return f"""
 * {{ outline: none; }}
-QWidget {{ background: {c['bg']}; color: {c['text']}; font-size: 13px; }}
+QWidget {{ background: {c['bg']}; color: {c['text']}; font-size: 13px;
+  font-family: "Segoe UI", "Tahoma", "Noto Sans Arabic", "DejaVu Sans",
+    sans-serif; }}
 QLabel#heroTitle {{ font-size: 21px; font-weight: 700; }}
 QLabel#muted {{ color: {c['muted']}; }}
 QLabel#cardTitle {{ font-size: 14px; font-weight: 600; }}
@@ -139,6 +141,8 @@ ICON_MAP = {
     "md.insert_drive_file": "mdi6.file-outline",
     "md.link": "mdi6.link",
     "md.folder": "mdi6.folder",
+    "md.pin": "mdi6.pin",
+    "md.content_paste": "mdi6.content-paste",
 }
 
 

@@ -243,6 +243,52 @@ def main():
     ve.close()
     app.processEvents()
 
+    print("== arabic RTL UI ==")
+    from PySide6.QtCore import Qt as _Qt
+    from app.utils.settings import get_settings as _gs
+    _gs().set("language", "ar")
+    from app.i18n import apply_language as _al, tr as _tr
+    _al(app)
+    assert app.layoutDirection() == _Qt.RightToLeft, "RTL not applied"
+    assert _tr("capture.title") == "ماذا تريد أن تلتقط؟", "tr ar failed"
+    from app.ui.main_window import MainWindow as _MW
+    win2 = _MW()
+    app.processEvents()
+    for i in range(4):
+        win2.sidebar.setCurrentRow(i)
+        app.processEvents()
+    win2.close()
+    _gs().set("language", "en")
+    _al(app)
+
+    print("== pin window ==")
+    from app.ui.pin_window import PinWindow
+    pin = PinWindow(test_img)
+    pin.resize(300, 200)
+    pin._scale = 2.0
+    pin._apply_size()
+    assert pin.width() == 1280, "pin zoom failed"
+    app.processEvents()
+    pin.close()
+
+    print("== update check ==")
+    from app.utils.updates import latest_release, is_newer, _version_tuple
+    try:
+        tag, url = latest_release()
+        assert tag.startswith("v") and url.startswith("https://"), f"bad release: {tag}"
+        print(f"    -> latest release: {tag}")
+    except Exception as e:
+        print(f"    -> live check skipped (rate limit/offline): {type(e).__name__}")
+    assert is_newer("v99.0.0") and not is_newer("v0.0.1"), "compare failed"
+    assert _version_tuple("v1.10.0") > _version_tuple("v1.9.1"), "tuple compare"
+
+    print("== video editor rotate ==")
+    from app.ui.video_editor import VideoEditorWindow as _VE
+    ve2 = _VE(res.path)
+    app.processEvents()
+    assert ve2.rotate_combo.count() == 3, "rotate combo missing"
+    ve2.close()
+
     print("== settings roundtrip ==")
     from app.utils.settings import get_settings
     s = get_settings()

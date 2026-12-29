@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QLabel, QVBoxLayout,
                                QProgressBar, QFileDialog, QApplication)
 
 from app import APP_NAME
+from app.i18n import tr, trf
 from app.utils import paths
 from app.utils.tools import (run_ffmpeg, format_duration, format_size,
                              video_info, copy_pixmap_to_clipboard, open_path)
@@ -69,7 +70,7 @@ class PreviewWidget(QWidget):
         p.fillRect(self.rect(), QColor(PALETTES[get_settings().get("theme")]["panel"]))
         if self.img is None:
             p.setPen(QColor(PALETTES[get_settings().get("theme")]["muted"]))
-            p.drawText(self.rect(), Qt.AlignCenter, "No video loaded")
+            p.drawText(self.rect(), Qt.AlignCenter, tr("vedit.no_video"))
             p.end()
             return
         self._fit = self._compute_fit()
@@ -122,7 +123,7 @@ class VideoEditorWindow(QMainWindow):
 
     def __init__(self, path: str = None):
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} — Video Editor")
+        self.setWindowTitle(f"{APP_NAME} — {tr('vedit.title')}")
         self.resize(1150, 720)
         self.setWindowIcon(icon("md.videocam"))
         self.path: str | None = None
@@ -154,10 +155,10 @@ class VideoEditorWindow(QMainWindow):
         nav.addWidget(self.slider, 1)
         nav.addWidget(self.time_label)
         left.addLayout(nav)
-        self.crop_btn = QPushButton("Select crop area")
+        self.crop_btn = QPushButton(tr("vedit.select_crop"))
         self.crop_btn.setCheckable(True)
         left.addWidget(self.crop_btn)
-        self.crop_apply_btn = QPushButton("Apply crop to video")
+        self.crop_apply_btn = QPushButton(trf("vedit.apply_crop", w="–", h="–"))
         self.crop_apply_btn.setEnabled(False)
         left.addWidget(self.crop_apply_btn)
         lay.addLayout(left, 1)
@@ -165,7 +166,7 @@ class VideoEditorWindow(QMainWindow):
         # right: actions panel
         right = QVBoxLayout()
         right.setSpacing(10)
-        info = QLabel("(no file)")
+        info = QLabel(tr("vedit.no_file"))
         info.setObjectName("muted")
         info.setWordWrap(True)
         self.info_label = info
@@ -183,7 +184,7 @@ class VideoEditorWindow(QMainWindow):
             right.addWidget(f)
             return v
 
-        v = card("Trim")
+        v = card(tr("vedit.trim"))
         row = QHBoxLayout()
         self.in_spin = QDoubleSpinBox()
         self.in_spin.setDecimals(2)
@@ -191,67 +192,76 @@ class VideoEditorWindow(QMainWindow):
         self.out_spin = QDoubleSpinBox()
         self.out_spin.setDecimals(2)
         self.out_spin.setSuffix(" s")
-        set_in = QPushButton("Set In")
-        set_out = QPushButton("Set Out")
+        set_in = QPushButton(tr("vedit.set_in"))
+        set_out = QPushButton(tr("vedit.set_out"))
         set_in.clicked.connect(lambda: self.in_spin.setValue(self._cur_time()))
         set_out.clicked.connect(lambda: self.out_spin.setValue(self._cur_time()))
         for wdg in (self.in_spin, set_in, self.out_spin, set_out):
             row.addWidget(wdg)
         v.addLayout(row)
-        self.trim_btn = QPushButton("Apply trim")
+        self.trim_btn = QPushButton(tr("vedit.apply_trim"))
         self.trim_btn.setProperty("variant", "primary")
         v.addWidget(self.trim_btn)
 
-        v = card("Speed")
+        v = card(tr("vedit.speed"))
         self.speed_combo = QComboBox()
         self.speed_combo.addItems(["0.5x", "0.75x", "1.25x", "1.5x", "2x"])
-        self.speed_apply = QPushButton("Apply speed")
+        self.speed_apply = QPushButton(tr("vedit.apply_speed"))
         v.addWidget(self.speed_combo)
         v.addWidget(self.speed_apply)
 
-        v = card("Export")
+        v = card(tr("vedit.rotate"))
+        rot_row = QHBoxLayout()
+        self.rotate_combo = QComboBox()
+        self.rotate_combo.addItems(["90° CW", "90° CCW", "180°"])
+        rot_row.addWidget(self.rotate_combo, 1)
+        self.rotate_apply = QPushButton(tr("vedit.apply_rotate"))
+        rot_row.addWidget(self.rotate_apply)
+        v.addLayout(rot_row)
+
+        v = card(tr("vedit.export"))
         g = QHBoxLayout()
-        g.addWidget(QLabel("GIF fps"))
+        g.addWidget(QLabel(tr("vedit.gif_fps")))
         self.gif_fps = QSpinBox()
         self.gif_fps.setRange(5, 25)
         self.gif_fps.setValue(12)
         g.addWidget(self.gif_fps)
-        g.addWidget(QLabel("width"))
+        g.addWidget(QLabel(tr("vedit.width")))
         self.gif_w = QSpinBox()
         self.gif_w.setRange(160, 1280)
         self.gif_w.setValue(480)
         g.addWidget(self.gif_w)
         v.addLayout(g)
-        self.gif_btn = QPushButton("Export GIF")
+        self.gif_btn = QPushButton(tr("vedit.export_gif"))
         v.addWidget(self.gif_btn)
-        self.mute_btn = QPushButton("Remove audio (mute copy)")
+        self.mute_btn = QPushButton(tr("vedit.mute"))
         v.addWidget(self.mute_btn)
         conv_row = QHBoxLayout()
         self.conv_combo = QComboBox()
         self.conv_combo.addItems(["mp4", "mkv", "webm"])
         conv_row.addWidget(self.conv_combo, 1)
-        self.conv_btn = QPushButton("Convert")
+        self.conv_btn = QPushButton(tr("vedit.convert"))
         conv_row.addWidget(self.conv_btn)
         v.addLayout(conv_row)
         comp_row = QHBoxLayout()
-        comp_row.addWidget(QLabel("Quality"))
+        comp_row.addWidget(QLabel(tr("vedit.quality")))
         self.crf_slider = QSlider(Qt.Horizontal)
         self.crf_slider.setRange(16, 34)
         self.crf_slider.setValue(23)
         comp_row.addWidget(self.crf_slider, 1)
-        self.comp_btn = QPushButton("Compress")
+        self.comp_btn = QPushButton(tr("vedit.compress"))
         comp_row.addWidget(self.comp_btn)
         v.addLayout(comp_row)
 
-        v = card("Frames")
+        v = card(tr("vedit.frames"))
         fr = QHBoxLayout()
-        self.frame_btn = QPushButton("Extract frame")
-        self.frame_copy_btn = QPushButton("Copy frame")
+        self.frame_btn = QPushButton(tr("vedit.extract_frame"))
+        self.frame_copy_btn = QPushButton(tr("vedit.copy_frame"))
         fr.addWidget(self.frame_btn)
         fr.addWidget(self.frame_copy_btn)
         v.addLayout(fr)
 
-        self.open_folder_btn = QPushButton("Open exports folder")
+        self.open_folder_btn = QPushButton(tr("vedit.open_exports"))
         self.open_folder_btn.setProperty("variant", "ghost")
         right.addWidget(self.open_folder_btn)
         self.progress = QProgressBar()
@@ -273,6 +283,7 @@ class VideoEditorWindow(QMainWindow):
         self.preview.cropSelected.connect(self._crop_chosen)
         self.trim_btn.clicked.connect(self.do_trim)
         self.speed_apply.clicked.connect(self.do_speed)
+        self.rotate_apply.clicked.connect(self.do_rotate)
         self.gif_btn.clicked.connect(self.do_gif)
         self.mute_btn.clicked.connect(self.do_mute)
         self.conv_btn.clicked.connect(self.do_convert)
@@ -352,10 +363,10 @@ class VideoEditorWindow(QMainWindow):
         self.preview.crop_mode = on
         if on:
             self.preview.setCursor(Qt.CrossCursor)
-            self.crop_btn.setText("Drag on preview…")
+            self.crop_btn.setText(tr("vedit.drag_hint"))
         else:
             self.preview.setCursor(Qt.ArrowCursor)
-            self.crop_btn.setText("Select crop area")
+            self.crop_btn.setText(tr("vedit.select_crop"))
 
     # ---------- ffmpeg operations ----------
     def _start_op(self, name, args, out_path, total):
@@ -372,12 +383,12 @@ class VideoEditorWindow(QMainWindow):
 
     def _crop_chosen(self, r):
         self.crop_apply_btn.setEnabled(True)
-        self.crop_apply_btn.setText(f"Apply crop  ({r.width()}×{r.height()})")
+        self.crop_apply_btn.setText(trf("vedit.apply_crop", w=r.width(), h=r.height()))
 
     def _set_busy(self, busy, name=""):
         for b in (self.trim_btn, self.speed_apply, self.gif_btn, self.conv_btn,
                   self.comp_btn, self.frame_btn, self.frame_copy_btn,
-                  self.mute_btn):
+                  self.mute_btn, self.rotate_apply):
             b.setEnabled(not busy)
         self.crop_apply_btn.setEnabled(
             not busy and self.preview.crop is not None
@@ -386,18 +397,18 @@ class VideoEditorWindow(QMainWindow):
         self.progress.setVisible(busy)
         self.progress.setValue(0)
         if busy:
-            self.setWindowTitle(f"{APP_NAME} — {name}…")
+            self.setWindowTitle(trf("vedit.busy", app=APP_NAME, op=name))
 
     def _op_done(self, ok, out, err):
         self._runner = None
         self._op_thread = None
         self._set_busy(False)
-        self.setWindowTitle(f"{APP_NAME} — Video Editor")
+        self.setWindowTitle(f"{APP_NAME} — {tr('vedit.title')}")
         if ok:
-            self.statusBar().showMessage(f"Done: {out}", 6000)
+            self.statusBar().showMessage(trf("vedit.done", path=out), 6000)
             self.saved.emit(out)
         else:
-            QMessageBox.warning(self, APP_NAME, f"Operation failed:\n{err[-800:]}")
+            QMessageBox.warning(self, APP_NAME, trf("vedit.op_failed", err=err[-800:]))
 
     def _base_args(self, src):
         return [src]
@@ -409,14 +420,14 @@ class VideoEditorWindow(QMainWindow):
         tin = max(0.0, self.in_spin.value())
         tout = min(self.meta[4], self.out_spin.value())
         if tout - tin < 0.1:
-            QMessageBox.information(self, APP_NAME, "Trim range is too short.")
+            QMessageBox.information(self, APP_NAME, tr("vedit.trim_short"))
             return
         src = Path(self.path)
         out = paths.exports_dir() / f"{src.stem}_trim.mp4"
         args = ["-ss", f"{tin:.3f}", "-i", src, "-t", f"{tout - tin:.3f}",
                 "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
                 "-c:a", "aac", "-movflags", "+faststart", out]
-        self._start_op("Trimming", args, out, tout - tin)
+        self._start_op(tr("op.trimming"), args, out, tout - tin)
 
     def do_speed(self):
         if not self.path:
@@ -427,17 +438,14 @@ class VideoEditorWindow(QMainWindow):
         args = ["-i", src, "-vf", f"setpts=PTS/{k}", "-af", f"atempo={k}",
                 "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
                 "-c:a", "aac", out]
-        self._start_op("Changing speed", args, out, self.meta[4])
+        self._start_op(tr("op.speed"), args, out, self.meta[4])
 
     def do_crop(self):
         if not self.path:
             return
         crop = self.preview.crop
         if not crop or crop.width() < 8 or crop.height() < 8:
-            QMessageBox.information(
-                self, APP_NAME,
-                "Select a crop area first — click \"Select crop area\", "
-                "then drag on the preview.")
+            QMessageBox.information(self, APP_NAME, tr("vedit.select_first"))
             return
         w = crop.width() - crop.width() % 2
         h = crop.height() - crop.height() % 2
@@ -446,7 +454,20 @@ class VideoEditorWindow(QMainWindow):
         out = paths.exports_dir() / f"{src.stem}_crop.mp4"
         args = ["-i", src, "-vf", vf, "-c:v", "libx264", "-crf", "20",
                 "-preset", "veryfast", "-c:a", "aac", out]
-        self._start_op("Cropping", args, out, self.meta[4])
+        self._start_op(tr("op.crop"), args, out, self.meta[4])
+
+    def do_rotate(self):
+        if not self.path:
+            return
+        mode = self.rotate_combo.currentIndex()
+        vf = {0: "transpose=1", 1: "transpose=2",
+              2: "transpose=1,transpose=1"}[mode]
+        src = Path(self.path)
+        tag = self.rotate_combo.currentText().replace(" ", "").replace("°", "")
+        out = paths.exports_dir() / f"{src.stem}_rot{tag}.mp4"
+        args = ["-i", src, "-vf", vf, "-c:v", "libx264", "-crf", "20",
+                "-preset", "veryfast", "-c:a", "aac", out]
+        self._start_op(tr("op.rotate"), args, out, self.meta[4])
 
     def do_mute(self):
         if not self.path:
@@ -454,7 +475,7 @@ class VideoEditorWindow(QMainWindow):
         src = Path(self.path)
         out = paths.exports_dir() / f"{src.stem}_muted.mp4"
         args = ["-i", src, "-c:v", "copy", "-an", out]
-        self._start_op("Removing audio", args, out, self.meta[4])
+        self._start_op(tr("op.mute"), args, out, self.meta[4])
 
     def do_gif(self):
         if not self.path:
@@ -466,7 +487,7 @@ class VideoEditorWindow(QMainWindow):
         vf = (f"fps={fps},scale={width}:-1:flags=lanczos,"
               "split[a][b];[a]palettegen[p];[b][p]paletteuse")
         args = ["-i", src, "-vf", vf, "-loop", "0", out]
-        self._start_op("Exporting GIF", args, out, self.meta[4])
+        self._start_op(tr("op.gif"), args, out, self.meta[4])
 
     def do_convert(self):
         if not self.path:
@@ -483,7 +504,7 @@ class VideoEditorWindow(QMainWindow):
             args = ["-i", src, "-c:v", "libx264", "-crf", "20",
                     "-preset", "veryfast", "-c:a", "aac",
                     "-movflags", "+faststart", out]
-        self._start_op(f"Converting to {fmt}", args, out, self.meta[4])
+        self._start_op(trf("op.convert", fmt=fmt), args, out, self.meta[4])
 
     def do_compress(self):
         if not self.path:
@@ -494,7 +515,7 @@ class VideoEditorWindow(QMainWindow):
         args = ["-i", src, "-c:v", "libx264", "-crf", str(crf),
                 "-preset", "medium", "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart", out]
-        self._start_op("Compressing", args, out, self.meta[4])
+        self._start_op(tr("op.compress"), args, out, self.meta[4])
 
     def extract_frame(self):
         if self.cap is None and self.path:
@@ -508,13 +529,13 @@ class VideoEditorWindow(QMainWindow):
         out = paths.unique_path(paths.exports_dir(),
                                 Path(self.path).stem + "_frame", "png")
         cv2.imwrite(str(out), frame)
-        self.statusBar().showMessage(f"Frame saved: {out.name}", 5000)
+        self.statusBar().showMessage(trf("vedit.frame_saved", name=out.name), 5000)
         self.saved.emit(str(out))
 
     def copy_frame(self):
         if self.preview.img is not None:
             copy_pixmap_to_clipboard(self.preview.img)
-            self.statusBar().showMessage("Frame copied", 3000)
+            self.statusBar().showMessage(tr("vedit.frame_copied"), 3000)
 
     def closeEvent(self, e):
         if self.cap is not None:

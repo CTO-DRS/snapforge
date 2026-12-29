@@ -29,8 +29,10 @@ def main():
 
     from app.utils.settings import get_settings
     from app.ui.theme import apply_theme
+    from app.i18n import apply_language
     settings = get_settings()
     apply_theme(app, settings.get("theme"))
+    apply_language(app)
 
     from app.ui.main_window import MainWindow
     win = MainWindow()
