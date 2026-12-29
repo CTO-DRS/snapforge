@@ -2,6 +2,7 @@
 blur/pixelate regions, crop, rotate/flip/resize, zoom, undo/redo, export."""
 import copy
 import math
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -63,6 +64,8 @@ class Canvas(QGraphicsView):
         self._editing_text = None  # live QGraphicsTextItem
         self.crop_rect: QRect | None = None
         self._crop_btns = None
+        self._crop_dragging = False
+        self._dirty = False
 
     # ---------- model ----------
     def set_base(self, img: QImage):
@@ -70,12 +73,13 @@ class Canvas(QGraphicsView):
         self.annos = []
         self._undo.clear()
         self._redo.clear()
+        self._dirty = False
         self._invalidate_caches()
         self.rebuild()
         self.fit()
 
     def is_dirty(self):
-        return bool(self.annos) or (self._undo or self._redo)
+        return self._dirty
 
     def push_undo(self):
         self._undo.append((self.base.copy(), copy.deepcopy(self.annos)))
@@ -140,7 +144,7 @@ class Canvas(QGraphicsView):
         for a in self.annos:
             for it in self._build_items(a):
                 it.setZValue(1)
-        if self.crop_rect is not None:
+        if self.crop_rect is not None and not self._crop_dragging:
             r = QRectF(self.crop_rect)
             item = self._scene.addRect(r, QPen(QColor("#22c3ae"), 2, Qt.DashLine))
             item.setZValue(2)
@@ -256,12 +260,15 @@ class Canvas(QGraphicsView):
         p = self._scene_pos(e)
         if self._editing_text is not None:
             self._finalize_text()
+            return  # this click just finished text editing — don't start a new one
         if tool in ("pen", "marker"):
             self._drawing = {"t": tool, "pts": [(p.x(), p.y())],
                              "c": self.win.color.name(), "w": self.win.size}
         elif tool in ("line", "arrow", "rect", "ellipse", "blur", "pixel"):
             self._drawing = {"t": tool, "p1": (p.x(), p.y()),
                              "c": self.win.color.name(), "w": self.win.size}
+            if tool in ("rect", "ellipse"):
+                self._drawing["f"] = getattr(self.win, "fill_shapes", False)
             self._start_pt = p
         elif tool == "text":
             self._start_text(p)
@@ -270,6 +277,9 @@ class Canvas(QGraphicsView):
             self._commit({"t": "num", "p": (p.x(), p.y()), "n": n,
                           "c": self.win.color.name()})
         elif tool == "crop":
+            self._start_pt = p
+            self._crop_dragging = True
+            self._cancel_crop_btns()
             self.crop_rect = QRect(p.toPoint(), p.toPoint())
             self.rebuild()
         super().mousePressEvent(e)
@@ -294,6 +304,12 @@ class Canvas(QGraphicsView):
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
+        if self._crop_dragging and e.button() == Qt.LeftButton:
+            self._crop_dragging = False
+            if self.crop_rect is not None and (
+                    self.crop_rect.width() < 8 or self.crop_rect.height() < 8):
+                self.crop_rect = None
+            self.rebuild()
         if self._drawing and e.button() == Qt.LeftButton:
             d = self._drawing
             self._drawing = None
@@ -328,6 +344,7 @@ class Canvas(QGraphicsView):
     def _commit(self, anno: dict):
         self.push_undo()
         self.annos.append(anno)
+        self._dirty = True
         self.rebuild()
 
     # ---------- text editing ----------
@@ -395,6 +412,7 @@ class Canvas(QGraphicsView):
         if r.isEmpty():
             return
         self._cancel_crop_btns()
+        self._crop_dragging = False
         self.push_undo()
         base = self.base.copy(r)
         dx, dy = -r.x(), -r.y()
@@ -414,12 +432,14 @@ class Canvas(QGraphicsView):
                 a["r"] = (rx + dx, ry + dy, rw, rh)
             annos.append(a)
         self.base, self.annos, self.crop_rect = base, annos, None
+        self._dirty = True
         self._invalidate_caches()
         self.rebuild()
         self.fit()
 
     def cancel_crop(self):
         self.crop_rect = None
+        self._crop_dragging = False
         self._cancel_crop_btns()
         self.rebuild()
 
@@ -449,6 +469,7 @@ class Canvas(QGraphicsView):
         if self.base is None:
             return
         self.push_undo()
+        self._dirty = True
         t = QTransform()
         t.rotate(90 if clockwise else -90)
         self.base = self.base.transformed(t, Qt.SmoothTransformation)
@@ -469,6 +490,7 @@ class Canvas(QGraphicsView):
         if self.base is None:
             return
         self.push_undo()
+        self._dirty = True
         if horizontal:
             self.base = self.base.mirrored(True, False)
             fn = lambda x, y: (self.base.width() - x, y)
@@ -486,6 +508,7 @@ class Canvas(QGraphicsView):
         if self.base is None:
             return
         self.push_undo()
+        self._dirty = True
         self.base = self.base.scaled(
             max(1, int(self.base.width() * factor)),
             max(1, int(self.base.height() * factor)),
@@ -605,6 +628,12 @@ class Canvas(QGraphicsView):
         return out
 
     # ---------- misc ----------
+    def refresh_theme(self):
+        self.setBackgroundBrush(QBrush(
+            QColor(PALETTES[get_settings().get("theme")]["panel"])))
+        self._invalidate_caches()
+        self.rebuild()
+
     def wheelEvent(self, e):
         if e.modifiers() & Qt.ControlModifier:
             f = 1.25 if e.angleDelta().y() > 0 else 0.8
@@ -775,38 +804,60 @@ class EditorWindow(QMainWindow):
     def save_image(self):
         img = self.canvas.export_image()
         if img is None:
-            return
+            return False
         path = self._suggest_path()
         fmt = get_settings().get("img_format", "png")
         ok = img.save(str(path), fmt.upper(),
                       get_settings().get("jpg_quality", 92))
         if ok:
+            self.canvas._dirty = False
             self.canvas._undo.clear()
             self.canvas._redo.clear()
+            self.setWindowTitle(f"{APP_NAME} — Editor — {path.name}")
             self.statusBar().showMessage(f"Saved: {path.name}", 4000)
             self.saved.emit(str(path))
         else:
             QMessageBox.warning(self, APP_NAME, "Could not save the image.")
+        return ok
 
     def save_image_as(self):
         img = self.canvas.export_image()
         if img is None:
-            return
+            return False
         suggested = str(self._suggest_path())
         path, _ = QFileDialog.getSaveFileName(
             self, "Save image as", suggested,
             "PNG (*.png);;JPEG (*.jpg);;WebP (*.webp);;BMP (*.bmp)")
         if not path:
-            return
+            return False
         fmt = path.rsplit(".", 1)[-1].upper()
         q = get_settings().get("jpg_quality", 92)
         if img.save(path, None if fmt in ("PNG", "BMP") else fmt, q):
+            self.canvas._dirty = False
             self.canvas._undo.clear()
             self.canvas._redo.clear()
+            self.setWindowTitle(f"{APP_NAME} — Editor — {Path(path).name}")
             self.statusBar().showMessage(f"Saved: {path}", 4000)
             self.saved.emit(path)
         else:
             QMessageBox.warning(self, APP_NAME, "Could not save the image.")
+        return True
 
     def closeEvent(self, e):
+        if self.canvas.is_dirty():
+            box = QMessageBox(self)
+            box.setWindowTitle(APP_NAME)
+            box.setText("Save changes before closing?")
+            save = box.addButton(QMessageBox.StandardButton.Save)
+            discard = box.addButton(QMessageBox.StandardButton.Discard)
+            cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked == cancel:
+                e.ignore()
+                return
+            if clicked == save:
+                if not self.save_image():
+                    e.ignore()
+                    return
         e.accept()

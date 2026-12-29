@@ -87,7 +87,9 @@ def main():
     ed.canvas.crop_rect = __import__("PySide6.QtCore", fromlist=["QRect"]).QRect(40, 40, 400, 300)
     ed.canvas.apply_crop()
     assert ed.canvas.base.width() == 400, "crop failed"
+    assert ed.canvas.is_dirty(), "dirty flag not set after edits"
     app.processEvents()
+    ed.canvas._dirty = False  # emulate "discarded" so closeEvent won't prompt
     ed.close()
 
     print("== recorder pipeline (fake grabber) ==")
@@ -194,6 +196,52 @@ def main():
                           "-loop", "0", gif_out])
     assert ok, f"gif failed: {err[-300:]}"
     assert Path(gif_out).stat().st_size > 1000, "gif empty"
+
+    print("== recorder audio mixing (mic+system) ==")
+    import subprocess
+    import time as _t2
+    basename2 = f"testmix_{int(_t2.time())}"
+    tmp = pth.tmp_dir()
+    vw = cv2.VideoWriter(str(tmp / f"{basename2}_seg0_1.mp4"),
+                         cv2.VideoWriter_fourcc(*"mp4v"), 15, (320, 240))
+    frame = np.zeros((240, 320, 3), np.uint8)
+    frame[:, :, 0] = 180
+    for _ in range(15):
+        vw.write(frame)
+    vw.release()
+    for src in ("mic", "system"):
+        with wave.open(str(tmp / f"{basename2}_{src}_seg0_1.wav"), "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(44100)
+            wf.writeframes(np.zeros(44100, dtype=np.int16).tobytes())
+    r2 = R.Recorder()
+    r2._cfg = R.RecorderConfig(
+        region={"left": 0, "top": 0, "width": 320, "height": 240},
+        fps=15, audio="both", quality="medium", cursor_marker=False,
+        out_dir=pth.recordings_dir(), basename=basename2)
+    r2._seg_counts = [15]
+    res2 = r2._do_finalize()
+    assert res2.ok and Path(res2.path).exists(), f"mix finalize failed: {res2.error}"
+    assert res2.had_audio, "mixed output has no audio track"
+    ffbin = __import__("app.utils.tools", fromlist=["ffmpeg_exe"]).ffmpeg_exe()
+    probe = subprocess.run([ffbin, "-hide_banner", "-i", res2.path],
+                           capture_output=True, text=True).stderr
+    assert "Audio:" in probe, "ffmpeg reports no Audio stream"
+    print(f"    -> mixed recording: {Path(res2.path).name}")
+
+    print("== video editor window ==")
+    from PySide6.QtCore import QRect as _QRect
+    from app.ui.video_editor import VideoEditorWindow
+    ve = VideoEditorWindow(res.path)
+    app.processEvents()
+    assert ve.meta is not None and ve.meta[1] == 320, "video editor meta failed"
+    assert ve.slider.maximum() > 0, "slider range not set"
+    ve.preview.crop = _QRect(10, 10, 100, 80)
+    ve._crop_chosen(ve.preview.crop)
+    assert ve.crop_apply_btn.isEnabled(), "crop apply button not enabled"
+    ve.close()
+    app.processEvents()
 
     print("== settings roundtrip ==")
     from app.utils.settings import get_settings

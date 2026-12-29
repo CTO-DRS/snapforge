@@ -258,7 +258,8 @@ class MainWindow(QMainWindow):
             region = capture.physical_region(geo)
             logical_rect = geo
         if cfg.get("countdown", 0) > 0:
-            if not run_countdown(int(cfg["countdown"])):
+            screen = capture.screen_for_rect(logical_rect)
+            if not run_countdown(int(cfg["countdown"]), screen):
                 return
         rcfg = RecorderConfig(
             region=region, fps=int(cfg["fps"]), audio=cfg["audio"],
@@ -337,7 +338,7 @@ class MainWindow(QMainWindow):
             if self.recorder.is_active():
                 self.recorder.stop()
             else:
-                self.record_page._emit_start()
+                self.record_page.emit_start_request()
         elif action == "stop":
             if self.recorder.is_active():
                 self.recorder.stop()
@@ -345,6 +346,9 @@ class MainWindow(QMainWindow):
     def _on_setting(self, key):
         if key == "theme":
             apply_theme(QApplication.instance(), self.settings.get("theme"))
+            for w in list(self._editors):
+                if hasattr(w, "canvas"):
+                    w.canvas.refresh_theme()
         elif key.startswith("hotkey_") and self.hotkeys.available:
             self._apply_hotkeys()
         elif key == "autostart":
@@ -359,7 +363,7 @@ class MainWindow(QMainWindow):
         fns = {"snip": self.do_region_capture,
                "fullscreen": self.do_fullscreen_capture,
                "window": self.do_window_capture,
-               "record": lambda: self.record_page._emit_start(),
+               "record": lambda: self.record_page.emit_start_request(),
                "stop_rec": self.recorder.stop}
         fns.get(key, lambda: None)()
 

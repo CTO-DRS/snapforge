@@ -331,13 +331,13 @@ class _Overlay(QWidget):
     def _paint_magnifier(self, p, cp):
         if self._frozen is None:
             return
-        Z = 12           # zoom factor
         SRC = 13         # source px around cursor
         box = 150
         x = self.width() - box - 16
         y = self.height() - box - 16
-        src = QRect(cp.x() * int(self._dpr) - SRC // 2,
-                    cp.y() * int(self._dpr) - SRC // 2, SRC, SRC)
+        px = int(round(cp.x() * self._dpr))
+        py = int(round(cp.y() * self._dpr))
+        src = QRect(px - SRC // 2, py - SRC // 2, SRC, SRC)
         src = src.intersected(QRect(0, 0, self._frozen.width(),
                                     self._frozen.height()))
         p.save()
@@ -347,8 +347,8 @@ class _Overlay(QWidget):
         p.setPen(QPen(QColor("#ffffff"), 1))
         p.drawRect(x, y, box, box)
         c = self._frozen.pixelColor(
-            min(self._frozen.width() - 1, max(0, cp.x() * int(self._dpr))),
-            min(self._frozen.height() - 1, max(0, cp.y() * int(self._dpr))))
+            min(self._frozen.width() - 1, max(0, px)),
+            min(self._frozen.height() - 1, max(0, py)))
         p.fillRect(x, y + box + 4, box, 20, QColor(0, 0, 0, 160))
         p.setPen(QPen(QColor("#ffffff")))
         p.drawText(QRect(x, y + box + 4, box, 20), Qt.AlignCenter,

@@ -1,7 +1,7 @@
 """Countdown overlay + floating recording toolbar."""
 import time
 
-from PySide6.QtCore import Qt, QTimer, Signal, QPoint
+from PySide6.QtCore import Qt, QTimer, Signal, QPoint, QEventLoop
 from PySide6.QtGui import QPainter, QColor, QFont
 from PySide6.QtWidgets import (QWidget, QLabel, QHBoxLayout, QToolButton,
                                QFrame, QApplication)
@@ -79,7 +79,7 @@ def run_countdown(seconds: int, screen=None) -> bool:
     if seconds <= 0:
         return True
     ov = CountdownOverlay(seconds, screen)
-    loop = __import__("PySide6.QtCore", fromlist=["QEventLoop"]).QEventLoop()
+    loop = QEventLoop()
     result = {"ok": True}
 
     def done():

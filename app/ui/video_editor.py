@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QLabel, QVBoxLayout,
 from app import APP_NAME
 from app.utils import paths
 from app.utils.tools import (run_ffmpeg, format_duration, format_size,
-                             video_info, copy_pixmap_to_clipboard)
+                             video_info, copy_pixmap_to_clipboard, open_path)
 from app.utils.settings import get_settings
 from app.ui.theme import icon, PALETTES
 
@@ -157,6 +157,9 @@ class VideoEditorWindow(QMainWindow):
         self.crop_btn = QPushButton("Select crop area")
         self.crop_btn.setCheckable(True)
         left.addWidget(self.crop_btn)
+        self.crop_apply_btn = QPushButton("Apply crop to video")
+        self.crop_apply_btn.setEnabled(False)
+        left.addWidget(self.crop_apply_btn)
         lay.addLayout(left, 1)
 
         # right: actions panel
@@ -221,6 +224,8 @@ class VideoEditorWindow(QMainWindow):
         v.addLayout(g)
         self.gif_btn = QPushButton("Export GIF")
         v.addWidget(self.gif_btn)
+        self.mute_btn = QPushButton("Remove audio (mute copy)")
+        v.addWidget(self.mute_btn)
         conv_row = QHBoxLayout()
         self.conv_combo = QComboBox()
         self.conv_combo.addItems(["mp4", "mkv", "webm"])
@@ -264,16 +269,18 @@ class VideoEditorWindow(QMainWindow):
         self.next_btn.clicked.connect(lambda: self.slider.setValue(self.slider.value() + 1))
         self.play_btn.clicked.connect(self._toggle_play)
         self.crop_btn.toggled.connect(self._toggle_crop_mode)
+        self.crop_apply_btn.clicked.connect(self.do_crop)
+        self.preview.cropSelected.connect(self._crop_chosen)
         self.trim_btn.clicked.connect(self.do_trim)
         self.speed_apply.clicked.connect(self.do_speed)
         self.gif_btn.clicked.connect(self.do_gif)
+        self.mute_btn.clicked.connect(self.do_mute)
         self.conv_btn.clicked.connect(self.do_convert)
         self.comp_btn.clicked.connect(self.do_compress)
         self.frame_btn.clicked.connect(self.extract_frame)
         self.frame_copy_btn.clicked.connect(self.copy_frame)
         self.open_folder_btn.clicked.connect(
-            lambda: paths.exports_dir() and __import__("os").startfile(str(paths.exports_dir()))
-            if __import__("sys").platform == "win32" else __import__("webbrowser").open(paths.exports_dir().as_uri()))
+            lambda: open_path(paths.exports_dir()))
 
         self._play_timer = QTimer(self)
         self._play_timer.timeout.connect(self._play_step)
@@ -363,10 +370,19 @@ class VideoEditorWindow(QMainWindow):
         self._op_thread = threading.Thread(target=self._runner.run, daemon=True)
         self._op_thread.start()
 
+    def _crop_chosen(self, r):
+        self.crop_apply_btn.setEnabled(True)
+        self.crop_apply_btn.setText(f"Apply crop  ({r.width()}×{r.height()})")
+
     def _set_busy(self, busy, name=""):
         for b in (self.trim_btn, self.speed_apply, self.gif_btn, self.conv_btn,
-                  self.comp_btn, self.frame_btn, self.frame_copy_btn):
+                  self.comp_btn, self.frame_btn, self.frame_copy_btn,
+                  self.mute_btn):
             b.setEnabled(not busy)
+        self.crop_apply_btn.setEnabled(
+            not busy and self.preview.crop is not None
+            and self.preview.crop.width() >= 8
+            and self.preview.crop.height() >= 8)
         self.progress.setVisible(busy)
         self.progress.setValue(0)
         if busy:
@@ -412,6 +428,33 @@ class VideoEditorWindow(QMainWindow):
                 "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
                 "-c:a", "aac", out]
         self._start_op("Changing speed", args, out, self.meta[4])
+
+    def do_crop(self):
+        if not self.path:
+            return
+        crop = self.preview.crop
+        if not crop or crop.width() < 8 or crop.height() < 8:
+            QMessageBox.information(
+                self, APP_NAME,
+                "Select a crop area first — click \"Select crop area\", "
+                "then drag on the preview.")
+            return
+        w = crop.width() - crop.width() % 2
+        h = crop.height() - crop.height() % 2
+        vf = f"crop={max(2, w)}:{max(2, h)}:{crop.x()}:{crop.y()}"
+        src = Path(self.path)
+        out = paths.exports_dir() / f"{src.stem}_crop.mp4"
+        args = ["-i", src, "-vf", vf, "-c:v", "libx264", "-crf", "20",
+                "-preset", "veryfast", "-c:a", "aac", out]
+        self._start_op("Cropping", args, out, self.meta[4])
+
+    def do_mute(self):
+        if not self.path:
+            return
+        src = Path(self.path)
+        out = paths.exports_dir() / f"{src.stem}_muted.mp4"
+        args = ["-i", src, "-c:v", "copy", "-an", out]
+        self._start_op("Removing audio", args, out, self.meta[4])
 
     def do_gif(self):
         if not self.path:

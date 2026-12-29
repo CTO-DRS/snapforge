@@ -135,6 +135,18 @@ class Recorder(QObject):
         threading.Thread(target=self._finalize,
                          name="snapforge-finalize", daemon=True).start()
 
+    @staticmethod
+    def _draw_cursor(frame, x, y):
+        """Draw a natural pointer-arrow marker at (x, y) in the frame."""
+        import cv2
+        scale = 1.5
+        shape = np.array([
+            (0.0, 0.0), (0.0, 16.0), (4.6, 12.2), (8.4, 19.2),
+            (11.4, 17.4), (7.6, 10.8), (13.0, 10.8)], dtype=np.float32)
+        pts = (shape * scale + np.array([x, y], dtype=np.float32)).astype(np.int32)
+        cv2.fillPoly(frame, [pts], (24, 24, 24))
+        cv2.polylines(frame, [pts], True, (255, 255, 255), 2, cv2.LINE_AA)
+
     # ---------- video ----------
     def _cursor_pos_physical(self):
         if not self._cfg.cursor_marker:
@@ -195,9 +207,7 @@ class Recorder(QObject):
                             x = cx - cfg.region["left"]
                             y = cy - cfg.region["top"]
                             if 0 <= x < cfg.region["width"] and 0 <= y < cfg.region["height"]:
-                                import cv2 as _cv
-                                _cv.circle(frame, (x, y), 6, (40, 200, 255), -1, _cv.LINE_AA)
-                                _cv.circle(frame, (x, y), 9, (30, 30, 30), 2, _cv.LINE_AA)
+                                self._draw_cursor(frame, x, y)
                     last_frame = frame
                     writer.write(frame)
                     written += 1
@@ -259,8 +269,7 @@ class Recorder(QObject):
                 stream = p.open(
                     format=pw.paInt16, channels=channels, rate=rate,
                     input=True, input_device_index=int(dev["index"]),
-                    frames_per_buffer=frames_per_buffer,
-                    stream_callback=None if not is_loopback else None)
+                    frames_per_buffer=frames_per_buffer)
                 try:
                     while self._running and not self._paused:
                         try:
@@ -295,8 +304,10 @@ class Recorder(QObject):
         out_dir.mkdir(parents=True, exist_ok=True)
         final = paths.unique_path(out_dir, cfg.basename, "mp4")
         tmp = paths.tmp_dir()
+        import shutil
         videos = sorted(tmp.glob(f"{cfg.basename}_seg*.mp4"))
-        audios = sorted(tmp.glob(f"{cfg.basename}_*_seg*.wav")) if not self._audio_fail else []
+        audios = [] if self._audio_fail else sorted(
+            tmp.glob(f"{cfg.basename}_*_seg*.wav"))
         total_frames = sum(self._seg_counts)
         duration = total_frames / max(1, cfg.fps)
         crf = QUALITY_CRF.get(cfg.quality, 23)
@@ -305,50 +316,91 @@ class Recorder(QObject):
             # no ffmpeg: fall back to the raw capture of the first segment
             if videos:
                 final2 = paths.unique_path(out_dir, cfg.basename, "mp4")
-                import shutil
                 shutil.move(str(videos[0]), str(final2))
                 return RecorderResult(ok=True, path=str(final2), duration=duration,
                                       error="ffmpeg unavailable — saved raw capture.")
             return RecorderResult(ok=False, error="Nothing was recorded.")
 
+        # prepare ONE audio track: concat segments per source, then mix sources
+        audio_track = self._prepare_audio_track(tmp, cfg.basename, audios)
+
         enc = ["-c:v", "libx264", "-crf", str(crf), "-preset", "veryfast",
                "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-        ok, err = False, ""
-        if len(videos) == 1 and not audios:
-            ok, err = run_ffmpeg(["-i", videos[0], *enc, "-an", final],
-                                 on_progress=self.muxProgress.emit,
-                                 total_duration=duration)
-        elif len(videos) == 1 and audios:
-            ok, err = run_ffmpeg(
-                ["-i", videos[0], "-i", audios[0], *enc,
-                 "-c:a", "aac", "-b:a", "160k", "-shortest", final],
-                on_progress=self.muxProgress.emit, total_duration=duration)
+        if len(videos) == 1:
+            args = ["-i", videos[0]]
         else:
             vlist = tmp / f"{cfg.basename}_vlist.txt"
-            vlist.write_text("\n".join(f"file '{v.as_posix()}'" for v in videos), "utf-8")
+            vlist.write_text("\n".join(f"file '{v.as_posix()}'" for v in videos),
+                             "utf-8")
             args = ["-f", "concat", "-safe", "0", "-i", vlist]
-            if audios:
-                alist = tmp / f"{cfg.basename}_alist.txt"
-                alist.write_text("\n".join(f"file '{a.as_posix()}'" for a in audios), "utf-8")
-                args += ["-f", "concat", "-safe", "0", "-i", alist,
-                         "-map", "0:v:0", "-map", "1:a:0"]
-            args += [*enc]
-            if audios:
-                args += ["-c:a", "aac", "-b:a", "160k", "-shortest"]
-            args += [final]
-            ok, err = run_ffmpeg(args, on_progress=self.muxProgress.emit,
-                                 total_duration=duration)
+        if audio_track is not None:
+            args += ["-i", audio_track, "-map", "0:v:0", "-map", "1:a:0",
+                     *enc, "-c:a", "aac", "-b:a", "160k", "-shortest"]
+        else:
+            args += [*enc, "-an"]
+        args += [final]
+        ok, err = run_ffmpeg(args, on_progress=self.muxProgress.emit,
+                             total_duration=duration)
         if not ok:
             # graceful fallback: keep the raw first segment so nothing is lost
             fallback = paths.unique_path(out_dir, cfg.basename, "mp4")
-            import shutil
             shutil.move(str(videos[0]), str(fallback))
             self._cleanup_tmp(cfg.basename)
             return RecorderResult(ok=True, path=str(fallback), duration=duration,
                                   error=f"Muxing failed, raw capture saved. {err[-300:]}")
         self._cleanup_tmp(cfg.basename)
         return RecorderResult(ok=True, path=str(final), duration=duration,
-                              had_audio=bool(audios) and not self._audio_fail)
+                              had_audio=audio_track is not None)
+
+    def _prepare_audio_track(self, tmp, basename, audios):
+        """Return one wav path combining all audio segments, or None.
+
+        - one source  -> segments concatenated sequentially
+        - two sources -> each source concatenated, then both mixed (amix)
+        """
+        import shutil
+        if not audios:
+            return None
+
+        def src_of(p: Path) -> str:
+            if "_mic_" in p.name:
+                return "mic"
+            if "_system_" in p.name:
+                return "system"
+            return "audio"
+
+        groups: dict[str, list] = {}
+        for a in audios:
+            groups.setdefault(src_of(a), []).append(a)
+
+        def concat(files, tag):
+            if len(files) == 1:
+                return files[0]
+            if not files:
+                return None
+            lst = tmp / f"{basename}_{tag}_list.txt"
+            lst.write_text("\n".join(f"file '{f.as_posix()}'" for f in files),
+                           "utf-8")
+            out = tmp / f"{basename}_{tag}_joined.wav"
+            ok, _ = run_ffmpeg(["-f", "concat", "-safe", "0", "-i", lst,
+                                "-c:a", "pcm_s16le", out])
+            return out if ok else None
+
+        if len(groups) == 1:
+            files = list(groups.values())[0]
+            return concat(files, src_of(files[0]))
+
+        mic = concat(groups.get("mic", []), "mic")
+        sysd = concat(groups.get("system", []), "system")
+        if mic and sysd:
+            mixed = tmp / f"{basename}_mixed.wav"
+            ok, _ = run_ffmpeg([
+                "-i", mic, "-i", sysd, "-filter_complex",
+                "amix=inputs=2:duration=longest:normalize=0",
+                "-c:a", "pcm_s16le", mixed])
+            if ok:
+                return mixed
+        return mic or sysd
 
     def _cleanup_tmp(self, basename):
         for f in paths.tmp_dir().glob(f"{basename}_*"):

@@ -49,15 +49,20 @@ class CapturePage(QWidget):
 
         grid = QGridLayout()
         grid.setSpacing(12)
+        s = get_settings()
         cards = [
             (icon("md.crop_free"), "Region snip", "Drag to select any area",
-             "Ctrl+Alt+S", self.regionRequested),
+             str(s.get("hotkey_snip", "ctrl+alt+s")).title(),
+             self.regionRequested),
             (icon("md.fullscreen"), "Full screen", "Capture an entire monitor",
-             "Ctrl+Alt+F", self.fullscreenRequested),
+             str(s.get("hotkey_fullscreen", "ctrl+alt+f")).title(),
+             self.fullscreenRequested),
             (icon("md.web_asset"), "Window", "Capture the window under the cursor",
-             "Ctrl+Alt+W", self.windowRequested),
+             str(s.get("hotkey_window", "ctrl+alt+w")).title(),
+             self.windowRequested),
             (icon("md.videocam"), "Record screen", "Region or full-screen video + audio",
-             "Ctrl+Alt+R", self.recordRequested),
+             str(s.get("hotkey_record", "ctrl+alt+r")).title(),
+             self.recordRequested),
         ]
         for i, (ic, title, sub, hotkey, sig) in enumerate(cards):
             f = _card()
@@ -228,6 +233,9 @@ class RecordPage(QWidget):
             return p.stat().st_size
         except OSError:
             return 0
+
+    def emit_start_request(self):
+        self._emit_start()
 
     def _emit_start(self):
         s = get_settings()
