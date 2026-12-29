@@ -194,3 +194,25 @@ def video_info(path):
     cap.release()
     dur = n / fps if fps > 0 else 0
     return fps, w, h, n, dur
+
+
+def restart_app():
+    """Spawn a fresh SnapForge process and close the current one.
+
+    Works both frozen (PyInstaller exe) and from source. Returns True when
+    the new process was started."""
+    try:
+        from PySide6.QtCore import QProcess
+        if getattr(sys, "frozen", False):
+            program = sys.executable
+            args = []
+        else:
+            program = sys.executable
+            args = [os.path.abspath(sys.argv[0])]
+        ok = QProcess.startDetached(program, args)
+        if ok:
+            from PySide6.QtWidgets import QApplication
+            QApplication.quit()
+        return ok
+    except Exception:
+        return False

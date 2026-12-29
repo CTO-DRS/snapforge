@@ -265,7 +265,7 @@ class MainWindow(QMainWindow):
         if isinstance(source, str):
             img = QImage(source)
             if img.isNull():
-                self._toast(APP_NAME, f"Could not open {source}")
+                self._toast(APP_NAME, trf("toast.open_failed", path=source))
                 return
         else:
             img = source
@@ -424,7 +424,9 @@ class MainWindow(QMainWindow):
 
     # ---------- tray ----------
     def _tray_activated(self, reason):
-        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+        # left-click or double-click both open the window (Windows convention)
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                      QSystemTrayIcon.ActivationReason.DoubleClick):
             self.show_normal()
 
     def _tray_action(self, key):
@@ -448,6 +450,8 @@ class MainWindow(QMainWindow):
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.raise_()
         self.activateWindow()
+        # activation from another process needs a second pass on Windows
+        QTimer.singleShot(60, self.activateWindow)
 
     # ---------- drag & drop ----------
     _IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}

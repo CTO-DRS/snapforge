@@ -63,8 +63,10 @@ _STRINGS = {
     "settings.general": ("General", "عام"),
     "settings.savefolder": ("Save folder", "مجلد الحفظ"),
     "settings.language": ("Language", "اللغة"),
-    "settings.restart_hint": ("Restart SnapForge to fully apply the language.",
-                              "أعد تشغيل SnapForge لتطبيق اللغة بالكامل."),
+    "settings.restart_q": ("Restart SnapForge now to apply the language?",
+                           "هل تريد إعادة تشغيل SnapForge الآن لتطبيق اللغة؟"),
+    "settings.restart_now": ("Restart now", "أعد التشغيل الآن"),
+    "settings.restart_later": ("Later", "لاحقًا"),
     "settings.theme": ("Theme", "المظهر"),
     "theme.dark": ("Dark", "داكن"),
     "theme.light": ("Light", "فاتح"),
@@ -206,6 +208,8 @@ _STRINGS = {
     "vedit.title": ("Video Editor", "محرر الفيديو"),
     "vedit.no_file": ("(no file)", "(لا يوجد ملف)"),
     "vedit.no_video": ("No video loaded", "لا يوجد فيديو"),
+    "vedit.open_failed": ("Could not open video:\n{path}",
+                          "تعذر فتح الفيديو:\n{path}"),
     "vedit.trim": ("Trim", "قص زمني"),
     "vedit.set_in": ("Set In", "ضبط البداية"),
     "vedit.set_out": ("Set Out", "ضبط النهاية"),
@@ -270,6 +274,8 @@ _STRINGS = {
     "toast.no_monitor": ("No monitor found.", "لا توجد شاشة."),
     "toast.cant_start": ("Could not start the recording.",
                          "تعذر بدء التسجيل."),
+    "toast.open_failed": ("Could not open:\n{path}",
+                          "تعذر الفتح:\n{path}"),
     "toast.tray_hint": ("{app} keeps running in the tray — right-click the "
                         "tray icon to quit.",
                         "{app} يظل يعمل في شريط النظام — انقر بزر الفأرة "
@@ -282,8 +288,6 @@ _STRINGS = {
     "status.hotkeys_on": ("Hotkeys active", "الاختصارات العامة مفعّلة"),
     "status.hotkeys_off": ("Global hotkeys unavailable on this system",
                            "الاختصارات العامة غير متاحة على هذا النظام"),
-    "single_instance": ("{app} is already running — check the system tray.",
-                        "{app} يعمل بالفعل — تحقق من شريط النظام."),
 
     # ---- misc widgets ----
     "overlay.capture": ("✓  Capture", "✓  التقط"),
@@ -297,9 +301,9 @@ _STRINGS = {
 def current_lang() -> str:
     try:
         from app.utils.settings import get_settings
-        return get_settings().get("language", "en")
+        return get_settings().get("language", "ar")
     except Exception:
-        return "en"
+        return "ar"
 
 
 def tr(key: str) -> str:

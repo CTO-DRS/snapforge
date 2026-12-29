@@ -10,7 +10,7 @@ from app.utils.paths import settings_file, default_save_dir
 DEFAULTS = {
     "save_dir": "",                # empty -> default Pictures/SnapForge
     "theme": "dark",
-    "language": "en",              # en | ar
+    "language": "ar",              # ar | en  (Arabic-first)
     "img_format": "png",
     "jpg_quality": 92,
     "auto_copy": True,

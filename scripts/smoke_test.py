@@ -327,6 +327,20 @@ def main():
     assert s.get("img_format") == "jpg"
     s.set("img_format", "png")
 
+    print("== single-instance IPC ==")
+    import main as _main
+    _ipck = f"snapforge-smoke-{os.getpid()}"
+    _main.INSTANCE_KEY = _ipck
+    assert _main._activate_existing_instance() is False, \
+        "activate must be False with no live instance"
+    from PySide6.QtNetwork import QLocalServer
+    _srv = QLocalServer()
+    QLocalServer.removeServer(_ipck)
+    assert _srv.listen(_ipck), _srv.errorString()
+    assert _main._activate_existing_instance() is True, \
+        "activate must be True when a live instance holds the server"
+    _srv.close()
+
     print("== region overlay logic (no display) ==")
     from app.ui import region_overlay
     check("overlay imports + session math", lambda: (

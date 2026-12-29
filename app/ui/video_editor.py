@@ -305,7 +305,7 @@ class VideoEditorWindow(QMainWindow):
     def load(self, path: str):
         info = video_info(path)
         if not info:
-            QMessageBox.warning(self, APP_NAME, f"Could not open video:\n{path}")
+            QMessageBox.warning(self, APP_NAME, trf("vedit.open_failed", path=path))
             return
         self.path = str(path)
         self.meta = info

@@ -515,8 +515,22 @@ class SettingsPage(QWidget):
             get_settings().set("save_dir", d)
 
     def _change_language(self):
-        get_settings().set("language", self.lang_combo.currentData())
-        QMessageBox.information(self, APP_NAME, tr("settings.restart_hint"))
+        s = get_settings()
+        lang = self.lang_combo.currentData()
+        if lang == s.get("language"):
+            return
+        s.set("language", lang)
+        box = QMessageBox(self)
+        box.setWindowTitle(APP_NAME)
+        box.setIcon(QMessageBox.Question)
+        box.setText(tr("settings.restart_q"))
+        now_btn = box.addButton(tr("settings.restart_now"),
+                                QMessageBox.AcceptRole)
+        box.addButton(tr("settings.restart_later"), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is now_btn:
+            from app.utils.tools import restart_app
+            restart_app()
 
     def _apply_theme(self):
         get_settings().set("theme", self.theme_combo.currentData())

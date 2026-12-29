@@ -3,6 +3,7 @@ name: Build Windows EXE
 on:
   push:
     tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -43,6 +44,7 @@ jobs:
         run: |
           $v = "${{ github.ref_name }}" -replace "^v",""
           if ($v -eq "${{ github.ref_name }}") { $v = "dev" }
+          if ("${{ github.ref_type }}" -ne "tag") { $v = "dev-$($env:GITHUB_SHA.Substring(0,7))" }
           Rename-Item "dist/SnapForge.exe" "SnapForge-$v-windows-x64.exe"
 
       - uses: actions/upload-artifact@v4
