@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QWidget, QLabel, QHBoxLayout, QToolButton,
                                QFrame, QApplication)
 
 from app.core import capture
-from app.i18n import tr
+from app.i18n import tr, trf
 from app.utils.settings import get_settings
 from app.ui.theme import PALETTES
 
@@ -100,12 +100,13 @@ def run_countdown(seconds: int, screen=None) -> bool:
 
 
 class RecToolbar(QFrame):
-    """Small always-on-top floating bar with timer, pause and stop."""
+    """Small always-on-top floating bar with timer, live fps, pause and stop."""
     pauseToggled = Signal(bool)
     stopClicked = Signal()
 
-    def __init__(self):
+    def __init__(self, get_fps=None):
         super().__init__(None)
+        self._get_fps = get_fps
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint
                             | Qt.WindowType.WindowStaysOnTopHint
                             | Qt.WindowType.Tool)
@@ -174,7 +175,15 @@ class RecToolbar(QFrame):
         s = max(0, int(time.perf_counter() - self._t0 - self._paused_total - extra))
         m, sec = divmod(s, 60)
         h, m = divmod(m, 60)
-        self.time_label.setText(f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}")
+        text = f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
+        if self._get_fps is not None:
+            try:
+                fps = self._get_fps()
+                if fps > 0.5:
+                    text = trf("state.fps", t=text, fps=int(round(fps)))
+            except Exception:
+                pass
+        self.time_label.setText(text)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:

@@ -66,6 +66,8 @@ class Recorder(QObject):
         self._paused_total = 0.0
         self._pause_started = None
         self._start_time = None
+        from collections import deque
+        self._fps_samples = deque(maxlen=8)
 
     # ---------- public API ----------
     def is_active(self):
@@ -79,6 +81,17 @@ class Recorder(QObject):
         if self._pause_started is not None:
             extra = now - self._pause_started
         return max(0.0, now - self._start_time - self._paused_total - extra)
+
+    def actual_fps(self) -> float:
+        """Achieved capture fps over recent samples (0 while warming up)."""
+        total = sum(self._seg_counts)
+        self._fps_samples.append((time.perf_counter(), total))
+        if len(self._fps_samples) >= 2:
+            (t0, f0), (t1, f1) = self._fps_samples[0], self._fps_samples[-1]
+            dt = t1 - t0
+            if dt > 0.5:
+                return max(0.0, (f1 - f0) / dt)
+        return 0.0
 
     def start(self, cfg: RecorderConfig):
         with self._lock:

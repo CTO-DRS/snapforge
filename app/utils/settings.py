@@ -22,6 +22,7 @@ DEFAULTS = {
     "rec_quality": "medium",       # high | medium | low
     "rec_countdown": 3,
     "rec_cursor_marker": True,
+    "ocr_lang": "eng",             # eng | ara | eng+ara
     "hotkey_snip": "ctrl+alt+s",
     "hotkey_fullscreen": "ctrl+alt+f",
     "hotkey_window": "ctrl+alt+w",

@@ -289,6 +289,37 @@ def main():
     assert ve2.rotate_combo.count() == 3, "rotate combo missing"
     ve2.close()
 
+    print("== ocr ==")
+    os.environ["SNAPFORGE_TESSERACT"] = "/tmp/tess/extracted/usr/bin/tesseract"
+    os.environ["TESSDATA_PREFIX"] = "/tmp/tess/extracted/usr/share/tesseract-ocr/5/tessdata"
+    from app.core import ocr
+    from PySide6.QtGui import QPainter, QFont as _QFont
+    assert ocr.available(), "tesseract path resolution failed"
+    oimg = QImage(420, 120, QImage.Format.Format_ARGB32)
+    oimg.fill(QColor("#ffffff"))
+    p3 = QPainter(oimg)
+    f3 = _QFont("DejaVu Sans")
+    f3.setPixelSize(30)
+    p3.setFont(f3)
+    p3.setPen(QColor("#111111"))
+    p3.drawText(24, 62, "Hello SnapForge 123")
+    p3.end()
+    oimg.save("/tmp/render/ocr_input.png")
+    text = ocr.extract_text(oimg, "eng")
+    assert "SnapForge" in text, f"OCR mismatch: {text!r}"
+    print(f"    -> OCR: {text.strip()!r}")
+    del os.environ["SNAPFORGE_TESSERACT"]
+    del os.environ["TESSDATA_PREFIX"]
+
+    print("== recorder actual_fps ==")
+    r3 = R.Recorder()
+    import time as _t3
+    r3._seg_counts = [0]
+    r3._fps_samples.append((_t3.perf_counter() - 1.2, 0))  # sample 1.2s ago
+    r3._seg_counts = [15]                                   # frames captured since
+    fps = r3.actual_fps()                                   # appends (now, 15)
+    assert 10 <= fps <= 20, f"fps calc off: {fps}"
+
     print("== settings roundtrip ==")
     from app.utils.settings import get_settings
     s = get_settings()

@@ -1,8 +1,9 @@
 """Main app pages: Capture home, Recorder, Settings — fully translated."""
 import os
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import Qt, Signal, QSize, QTimer
 from PySide6.QtGui import QIcon, QPixmap, QKeySequence
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QPushButton, QComboBox, QSpinBox, QCheckBox,
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
 from app import APP_NAME, APP_VERSION
 from app.core import capture
 from app.i18n import tr, trf
-from app.utils import paths
+from app.utils import paths, updates
 from app.utils.settings import get_settings
 from app.utils.tools import format_size
 from app.ui.theme import icon
@@ -381,6 +382,20 @@ class SettingsPage(QWidget):
         self.jpg_slider.valueChanged.connect(self._save_shots)
         row.addWidget(self.jpg_slider, 1)
         v.addLayout(row)
+        orow = QHBoxLayout()
+        orow.addWidget(QLabel(tr("ocr.language")))
+        self.ocr_combo = QComboBox()
+        self.ocr_combo.addItem(tr("ocr.eng"), "eng")
+        self.ocr_combo.addItem(tr("ocr.ara"), "ara")
+        self.ocr_combo.addItem(tr("ocr.both"), "eng+ara")
+        oidx = {"eng": 0, "ara": 1, "eng+ara": 2}
+        self.ocr_combo.setCurrentIndex(
+            oidx.get(s.get("ocr_lang", "eng"), 0))
+        self.ocr_combo.currentIndexChanged.connect(
+            lambda: get_settings().set("ocr_lang", self.ocr_combo.currentData()))
+        orow.addWidget(self.ocr_combo)
+        orow.addStretch(1)
+        v.addLayout(orow)
         lay.addWidget(f)
 
         # ---- recording ----
@@ -458,8 +473,38 @@ class SettingsPage(QWidget):
         about.setObjectName("muted")
         about.setWordWrap(True)
         v.addWidget(about)
+        self.check_updates_btn = QPushButton(tr("updates.check_now"))
+        self.check_updates_btn.clicked.connect(self._check_updates)
+        v.addWidget(self.check_updates_btn)
         lay.addWidget(f)
         lay.addStretch(1)
+        self._upd_running = False
+
+    def _check_updates(self):
+        if self._upd_running:
+            return
+        self._upd_running = True
+        self.check_updates_btn.setText(tr("updates.checking"))
+        self.check_updates_btn.setEnabled(False)
+
+        def work():
+            try:
+                tag, url = updates.latest_release()
+                if updates.is_newer(tag):
+                    msg = trf("updates.new_avail", v=tag, url=url)
+                else:
+                    msg = trf("updates.up_to_date", v=APP_VERSION)
+            except Exception:
+                msg = tr("updates.check_failed")
+            QTimer.singleShot(0, lambda: self._upd_done(msg))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _upd_done(self, msg):
+        self._upd_running = False
+        self.check_updates_btn.setEnabled(True)
+        self.check_updates_btn.setText(tr("updates.check_now"))
+        QMessageBox.information(self, APP_NAME, msg)
 
     def _browse_dir(self):
         d = QFileDialog.getExistingDirectory(self, tr("settings.savefolder"),

@@ -127,6 +127,9 @@ class MainWindow(QMainWindow):
         self.recorder.finished.connect(self._rec_finished)
         self.settings.changed.connect(self._on_setting)
 
+        # ---------- drag & drop image/video files ----------
+        self.setAcceptDrops(True)
+
         # ---------- hotkeys ----------
         if self.hotkeys.start():
             self.hotkeys.triggered.connect(self._hotkey)
@@ -328,7 +331,7 @@ class MainWindow(QMainWindow):
             quality=cfg["quality"], cursor_marker=bool(cfg["cursor"]),
             out_dir=paths.recordings_dir(), basename="Recording")
         if self.recorder.start(rcfg):
-            tb = RecToolbar()
+            tb = RecToolbar(get_fps=lambda: self.recorder.actual_fps())
             tb.pauseToggled.connect(self._rec_pause_toggled)
             tb.stopClicked.connect(self.recorder.stop)
             self._rec_toolbar = tb
@@ -445,6 +448,33 @@ class MainWindow(QMainWindow):
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.raise_()
         self.activateWindow()
+
+    # ---------- drag & drop ----------
+    _IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+    _VID_EXT = {".mp4", ".mkv", ".webm"}
+
+    def dragEnterEvent(self, e):
+        ok = False
+        for url in e.mimeData().urls():
+            from pathlib import Path
+            ext = Path(url.toLocalFile()).suffix.lower()
+            if ext in self._IMG_EXT | self._VID_EXT:
+                ok = True
+                break
+        if ok:
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        from pathlib import Path
+        for url in e.mimeData().urls():
+            path = url.toLocalFile()
+            ext = Path(path).suffix.lower()
+            if ext in self._IMG_EXT:
+                self.open_image_in_editor(path)
+                break
+            if ext in self._VID_EXT:
+                self.open_video_in_editor(path)
+                break
 
     def closeEvent(self, e):
         if self.settings.get("close_to_tray", True):

@@ -143,6 +143,8 @@ ICON_MAP = {
     "md.folder": "mdi6.folder",
     "md.pin": "mdi6.pin",
     "md.content_paste": "mdi6.content-paste",
+    "md.text_recognition": "mdi6.text-recognition",
+    "md.printer": "mdi6.printer",
 }
 
 

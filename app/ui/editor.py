@@ -2,11 +2,12 @@
 blur/pixelate regions, crop, rotate/flip/resize, zoom, undo/redo, export."""
 import copy
 import math
+import threading
 from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, QRect, QRectF, QPointF, QSize, Signal
+from PySide6.QtCore import Qt, QRect, QRectF, QPointF, QSize, Signal, QObject
 from PySide6.QtGui import (QImage, QPixmap, QPainter, QColor, QPen, QFont,
                            QPainterPath, QBrush, QTransform, QAction,
                            QKeySequence, QIcon)
@@ -14,13 +15,15 @@ from PySide6.QtWidgets import (QMainWindow, QGraphicsView, QGraphicsScene,
                                QToolBar, QToolButton, QLabel, QSlider,
                                QWidget, QHBoxLayout, QVBoxLayout, QColorDialog,
                                QFileDialog, QMessageBox, QSizePolicy, QFrame,
-                               QApplication, QInputDialog)
+                               QApplication, QInputDialog, QDialog,
+                               QPlainTextEdit, QPushButton)
 
 from app import APP_NAME
 from app.i18n import tr, trf
 from app.utils import paths
 from app.utils.settings import get_settings
-from app.utils.tools import copy_pixmap_to_clipboard, timestamp_str
+from app.utils.tools import (copy_pixmap_to_clipboard, copy_text_to_clipboard,
+                             timestamp_str)
 from app.ui.theme import icon, PALETTES
 
 
@@ -40,6 +43,24 @@ TOOLS = [
 
 PRESET_COLORS = ["#ff4d5e", "#ffb020", "#22c3ae", "#3aa0ff", "#7c5cff",
                  "#ffffff", "#101010"]
+
+
+class _OcrRunner(QObject):
+    """Runs tesseract off the UI thread; emits the result as text."""
+    done = Signal(str)
+
+    def __init__(self, image, lang):
+        super().__init__()
+        self._img = image
+        self._lang = lang
+
+    def run(self):
+        from app.core import ocr
+        try:
+            text = ocr.extract_text(self._img, self._lang) or tr("editor.ocr_empty")
+        except Exception as e:
+            text = trf("editor.ocr_failed", err=str(e)[:300])
+        self.done.emit(text)
 
 
 class Canvas(QGraphicsView):
@@ -694,6 +715,8 @@ class EditorWindow(QMainWindow):
         self._act(tb, "md.save", tr("editor.save_as"), self.save_image_as)
         self._act(tb, "md.pin", tr("editor.pin"), self.pin_image)
         self._act(tb, "md.content_paste", tr("editor.paste"), self.paste_image)
+        self._act(tb, "md.text_recognition", tr("editor.ocr"), self.run_ocr)
+        self._act(tb, "md.printer", tr("editor.print"), self.print_image)
 
         # color swatches in a widget row at right of toolbar
         spacer = QWidget()
@@ -825,6 +848,72 @@ class EditorWindow(QMainWindow):
         w.saved.connect(self.saved)
         w.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         w.showMaximized()
+
+    # ---------- OCR ----------
+    def run_ocr(self):
+        from app.core import ocr
+        if not ocr.available():
+            QMessageBox.information(self, APP_NAME, tr("editor.ocr_unavailable"))
+            return
+        img = self.canvas.export_image()
+        if img is None:
+            return
+        lang = get_settings().get("ocr_lang", "eng")
+        self.statusBar().showMessage(tr("editor.ocr_running"))
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        runner = _OcrRunner(img, lang)
+        runner.done.connect(self._ocr_done)
+        threading.Thread(target=runner.run, daemon=True).start()
+
+    def _ocr_done(self, text):
+        QApplication.restoreOverrideCursor()
+        self.statusBar().showMessage("", 0)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"{APP_NAME} — {tr('editor.ocr_title')}")
+        dlg.resize(560, 440)
+        v = QVBoxLayout(dlg)
+        edit = QPlainTextEdit()
+        edit.setReadOnly(True)
+        edit.setPlainText(text)
+        v.addWidget(edit)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        copy_b = QPushButton(tr("gallery.copy_image"))
+        copy_b.clicked.connect(lambda: copy_text_to_clipboard(text))
+        close_b = QPushButton("OK")
+        close_b.setProperty("variant", "primary")
+        close_b.clicked.connect(dlg.accept)
+        row.addWidget(copy_b)
+        row.addWidget(close_b)
+        v.addLayout(row)
+        dlg.exec()
+
+    # ---------- print ----------
+    def print_image(self):
+        img = self.canvas.export_image()
+        if img is None:
+            return
+        try:
+            from PySide6.QtPrintSupport import QPrinter, QPrintDialog
+        except Exception:
+            QMessageBox.warning(self, APP_NAME, tr("editor.print_fail"))
+            return
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        dlg = QPrintDialog(printer, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        painter = QPainter()
+        if not painter.begin(printer):
+            QMessageBox.warning(self, APP_NAME, tr("editor.print_fail"))
+            return
+        pm = QPixmap.fromImage(img)
+        area = painter.viewport()
+        scaled = pm.scaled(area.size(), Qt.KeepAspectRatio,
+                           Qt.SmoothTransformation)
+        x = (area.width() - scaled.width()) // 2
+        y = (area.height() - scaled.height()) // 2
+        painter.drawPixmap(x, y, scaled)
+        painter.end()
 
     def _suggest_path(self):
         fmt = get_settings().get("img_format", "png")

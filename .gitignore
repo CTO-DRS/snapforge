@@ -7,3 +7,4 @@ venv/
 *.spec.bak
 .DS_Store
 .ghtok
+assets/tesseract/

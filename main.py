@@ -27,6 +27,15 @@ def main():
             f"{APP_NAME} is already running — check the system tray.")
         return 0
 
+    # clean stale temp files from any previous crashed session (>24h old)
+    import time as _time
+    for _f in paths.tmp_dir().glob("*"):
+        try:
+            if _f.is_file() and _f.stat().st_mtime < _time.time() - 86400:
+                _f.unlink()
+        except Exception:
+            pass
+
     from app.utils.settings import get_settings
     from app.ui.theme import apply_theme
     from app.i18n import apply_language
