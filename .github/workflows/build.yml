@@ -23,17 +23,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Download Tesseract OCR (eng + ara)
+      - name: Install Tesseract OCR (eng + ara)
         shell: pwsh
         run: |
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $installer = "$env:RUNNER_TEMP\tess-setup.exe"
-          Invoke-WebRequest -Uri "https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.3.3.20231005.exe" -OutFile $installer
-          Start-Process -FilePath $installer -ArgumentList "/S", "/D=$env:GITHUB_WORKSPACE\assets\tesseract" -Wait
+          choco install tesseract -y --no-progress
+          $src = "$env:ProgramFiles\Tesseract-OCR"
+          if (-not (Test-Path "$src\tesseract.exe")) { throw "tesseract.exe missing after choco install" }
+          New-Item -ItemType Directory -Force -Path "assets\tesseract" | Out-Null
+          Copy-Item "$src\*" "assets\tesseract\" -Recurse -Force
           curl.exe -L --fail -o "assets\tesseract\tessdata\ara.traineddata" "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/ara.traineddata"
-          if (-not (Test-Path "assets\tesseract\tesseract.exe")) { throw "tesseract.exe missing" }
           if (-not (Test-Path "assets\tesseract\tessdata\ara.traineddata")) { throw "ara.traineddata missing" }
-          Get-ChildItem "assets\tesseract\tessdata" | ForEach-Object { $_.Name }
+          Get-ChildItem "assets\tesseract\tessdata\*.traineddata" | ForEach-Object { $_.Name }
 
       - name: Build EXE
         run: pyinstaller snapforge.spec --noconfirm
