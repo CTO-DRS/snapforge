@@ -25,6 +25,7 @@ from app.ui.rec_widgets import RecToolbar, run_countdown
 from app.ui.editor import EditorWindow
 from app.ui.video_editor import VideoEditorWindow
 from app.ui.pin_window import PinWindow
+from app.ui.quick_popup import QuickPopup
 from app.ui.gallery import GalleryPage
 from app.ui.pages import CapturePage, RecordPage, SettingsPage
 
@@ -136,14 +137,17 @@ class MainWindow(QMainWindow):
         self.capture_page.recentOpened.connect(self._open_any_file)
         self.record_page.startRequested.connect(self.start_record_from_config)
         self.recorder.stateChanged.connect(self._rec_state)
-        self.recorder.error.connect(
-            lambda msg: self._toast(APP_NAME, msg))
+        self.recorder.error.connect(self._rec_error)
         self.recorder.muxProgress.connect(self._mux_progress)
         self.recorder.finished.connect(self._rec_finished)
         self.settings.changed.connect(self._on_setting)
 
         # ---------- drag & drop image/video files ----------
         self.setAcceptDrops(True)
+
+        # ---------- quick-capture popup ----------
+        self.quick = QuickPopup()
+        self.quick.actionChosen.connect(self._quick_action)
 
         # ---------- hotkeys ----------
         if self.hotkeys.start():
@@ -261,8 +265,7 @@ class MainWindow(QMainWindow):
         if pm is None or pm.isNull():
             self._toast(APP_NAME, tr("toast.clip_empty"))
             return
-        self.open_image_in_editor(pm.toImage().convertToFormat(
-            pm.toImage().format()))
+        self.open_image_in_editor(pm.toImage())
 
     def _handle_capture(self, img):
         if img is None:
@@ -335,6 +338,15 @@ class MainWindow(QMainWindow):
             self._editors.remove(w)
 
     # ---------- recording ----------
+    def _rec_error(self, msg):
+        if msg == "camera":
+            msg = tr("toast.webcam_stopped")
+        elif msg == "no_webcam":
+            msg = tr("toast.no_webcam")
+        elif msg.startswith("webcam: "):
+            msg = trf("toast.webcam_failed", err=msg[8:])
+        self._toast(APP_NAME, msg)
+
     def start_record_from_config(self, cfg: dict):
         if self.recorder.is_active():
             self._toast(APP_NAME, tr("toast.already_rec"))
@@ -361,7 +373,10 @@ class MainWindow(QMainWindow):
         rcfg = RecorderConfig(
             region=region, fps=int(cfg["fps"]), audio=cfg["audio"],
             quality=cfg["quality"], cursor_marker=bool(cfg["cursor"]),
-            out_dir=paths.recordings_dir(), basename="Recording")
+            out_dir=paths.recordings_dir(), basename="Recording",
+            webcam=bool(cfg.get("webcam", False)),
+            webcam_size=cfg.get("webcam_size", "medium"),
+            webcam_pos=cfg.get("webcam_pos", "br"))
         if self.recorder.start(rcfg):
             tb = RecToolbar(get_fps=lambda: self.recorder.actual_fps())
             tb.pauseToggled.connect(self._rec_pause_toggled)
@@ -420,6 +435,7 @@ class MainWindow(QMainWindow):
             "window": s.get("hotkey_window"),
             "record": s.get("hotkey_record"),
             "stop": s.get("hotkey_stop"),
+            "quick": s.get("hotkey_quick"),
         })
 
     def _hotkey(self, action):
@@ -429,6 +445,11 @@ class MainWindow(QMainWindow):
             self.do_fullscreen_capture()
         elif action == "window":
             self.do_window_capture()
+        elif action == "quick":
+            if self.quick.isVisible() and not self.quick._fully_hidden:
+                self.quick.hide_popup()
+            else:
+                self.quick.popup()
         elif action == "record":
             if self.recorder.is_active():
                 self.recorder.stop()
@@ -437,6 +458,20 @@ class MainWindow(QMainWindow):
         elif action == "stop":
             if self.recorder.is_active():
                 self.recorder.stop()
+
+    def _quick_action(self, key):
+        if key == "snip":
+            self.do_region_capture()
+        elif key == "fullscreen":
+            self.do_fullscreen_capture()
+        elif key == "window":
+            self.do_window_capture()
+        elif key == "pin":
+            self.do_region_pin()
+        elif key == "paste":
+            self._paste_from_clipboard()
+        elif key == "record":
+            self.record_page.emit_start_request()
 
     def _on_setting(self, key):
         if key == "theme":

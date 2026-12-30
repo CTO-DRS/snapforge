@@ -28,6 +28,10 @@ DEFAULTS = {
     "wm_corner": "br",             # br | bl | tr | tl
     "wm_opacity": 50,              # percent
     "gallery_sort": "newest",      # newest | name | size
+    "rec_webcam": False,
+    "rec_webcam_size": "medium",   # small | medium | large
+    "rec_webcam_pos": "br",        # br | bl | tr | tl
+    "hotkey_quick": "ctrl+alt+q",  # quick-capture popup
     "hotkey_snip": "ctrl+alt+s",
     "hotkey_fullscreen": "ctrl+alt+f",
     "hotkey_window": "ctrl+alt+w",

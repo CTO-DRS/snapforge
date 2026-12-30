@@ -145,6 +145,11 @@ ICON_MAP = {
     "md.content_paste": "mdi6.content-paste",
     "md.text_recognition": "mdi6.text-recognition",
     "md.printer": "mdi6.printer",
+    "md.auto_fix": "mdi6.auto-fix",
+    "md.gray": "mdi6.image-filter-black-white",
+    "md.pdf": "mdi6.file-pdf-box",
+    "md.share": "mdi6.share-variant",
+    "md.quick": "mdi6.bolt",
 }
 
 

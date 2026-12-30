@@ -6,10 +6,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, QRect, QTimer, Signal, QObject
-from PySide6.QtGui import QImage, QPixmap, QPainter, QColor, QPen
+from PySide6.QtGui import (QImage, QPixmap, QPainter, QColor, QPen, QFont,
+                           QFontMetricsF)
 from PySide6.QtWidgets import (QMainWindow, QWidget, QLabel, QVBoxLayout,
                                QHBoxLayout, QSlider, QPushButton, QComboBox,
                                QSpinBox, QDoubleSpinBox, QFrame, QMessageBox,
+                               QLineEdit,
                                QProgressBar, QFileDialog, QApplication)
 
 from app import APP_NAME
@@ -261,6 +263,42 @@ class VideoEditorWindow(QMainWindow):
         fr.addWidget(self.frame_copy_btn)
         v.addLayout(fr)
 
+        v = card(tr("vedit.annotate"))
+        self.anno_text = QLineEdit()
+        self.anno_text.setPlaceholderText(tr("vedit.anno_hint"))
+        v.addWidget(self.anno_text)
+        ar = QHBoxLayout()
+        ar.addWidget(QLabel(tr("vedit.anno_pos")))
+        self.anno_pos = QComboBox()
+        for label, data in ((tr("wm.br"), "br"), (tr("wm.bl"), "bl"),
+                            (tr("wm.tr"), "tr"), (tr("wm.tl"), "tl"),
+                            (tr("vedit.anno_center"), "center")):
+            self.anno_pos.addItem(label, data)
+        ar.addWidget(self.anno_pos, 1)
+        v.addLayout(ar)
+        ar2 = QHBoxLayout()
+        ar2.addWidget(QLabel(tr("vedit.anno_from")))
+        self.anno_t0 = QDoubleSpinBox()
+        self.anno_t0.setDecimals(1)
+        self.anno_t0.setSuffix(" s")
+        ar2.addWidget(self.anno_t0)
+        ar2.addWidget(QLabel(tr("vedit.anno_to")))
+        self.anno_t1 = QDoubleSpinBox()
+        self.anno_t1.setDecimals(1)
+        self.anno_t1.setSuffix(" s")
+        ar2.addWidget(self.anno_t1)
+        v.addLayout(ar2)
+        ar3 = QHBoxLayout()
+        self.anno_apply = QPushButton(tr("vedit.anno_apply"))
+        self.anno_apply.setProperty("variant", "primary")
+        ar3.addWidget(self.anno_apply, 1)
+        self.anno_img_btn = QPushButton(tr("vedit.anno_img"))
+        ar3.addWidget(self.anno_img_btn)
+        v.addLayout(ar3)
+        self.anno_apply.clicked.connect(
+            lambda: self.do_annotate(text=self.anno_text.text().strip()))
+        self.anno_img_btn.clicked.connect(self._pick_anno_img)
+
         self.open_folder_btn = QPushButton(tr("vedit.open_exports"))
         self.open_folder_btn.setProperty("variant", "ghost")
         right.addWidget(self.open_folder_btn)
@@ -314,6 +352,9 @@ class VideoEditorWindow(QMainWindow):
         self.slider.setValue(0)
         self.in_spin.setValue(0.0)
         self.out_spin.setValue(dur)
+        self.anno_t0.setRange(0, dur)
+        self.anno_t1.setRange(0, dur)
+        self.anno_t1.setValue(dur)
         import os
         self.info_label.setText(
             f"{Path(path).name}\n{w}×{h} · {fps:.0f} fps · {format_duration(dur)}"
@@ -388,7 +429,8 @@ class VideoEditorWindow(QMainWindow):
     def _set_busy(self, busy, name=""):
         for b in (self.trim_btn, self.speed_apply, self.gif_btn, self.conv_btn,
                   self.comp_btn, self.frame_btn, self.frame_copy_btn,
-                  self.mute_btn, self.rotate_apply):
+                  self.mute_btn, self.rotate_apply, self.anno_apply,
+                  self.anno_img_btn):
             b.setEnabled(not busy)
         self.crop_apply_btn.setEnabled(
             not busy and self.preview.crop is not None
@@ -412,6 +454,87 @@ class VideoEditorWindow(QMainWindow):
 
     def _base_args(self, src):
         return [src]
+
+    # ---------- annotation (text/image stamp overlay) ----------
+    def _stamp_png(self, text: str):
+        """Render annotation text to a transparent PNG via Qt (proper
+        Arabic/RTL shaping — ffmpeg's drawtext cannot shape Arabic)."""
+        import time as _time
+        w = self.meta[1]
+        px = max(24, int(w * 0.055))
+        f = QFont()
+        f.setPixelSize(px)
+        f.setBold(True)
+        fm = QFontMetricsF(f)
+        pad = px // 2
+        img = QImage(int(fm.horizontalAdvance(text)) + 2 * pad,
+                     int(px * 1.7), QImage.Format.Format_RGBA8888)
+        img.fill(0)
+        p = QPainter(img)
+        p.setFont(f)
+        y = pad + px * 0.95
+        col = QColor(255, 255, 255, 235)
+        sh = QColor(0, 0, 0, 200)
+        for dx, dy in ((2, 2), (-2, 2), (2, -2), (-2, -2)):
+            p.setPen(sh)
+            p.drawText(pad + dx, y + dy, text)
+        p.setPen(col)
+        p.drawText(pad, y, text)
+        p.end()
+        path = paths.tmp_dir() / f"vedit_stamp_{int(_time.time())}.png"
+        img.save(str(path), "PNG")
+        return path
+
+    def _anno_pos_expr(self):
+        m = max(16, int(self.meta[1] * 0.03))
+        px = self.anno_pos.currentData()
+        return {
+            "br": f"main_w-overlay_w-{m}:main_h-overlay_h-{m}",
+            "bl": f"{m}:main_h-overlay_h-{m}",
+            "tr": f"main_w-overlay_w-{m}:{m}",
+            "tl": f"{m}:{m}",
+            "center": "(main_w-overlay_w)/2:(main_h-overlay_h)/2",
+        }.get(px, f"main_w-overlay_w-{m}:main_h-overlay_h-{m}")
+
+    def do_annotate(self, text: str = "", img_path: str = None):
+        if not self.path:
+            return
+        if not text and not img_path:
+            QMessageBox.information(self, APP_NAME, tr("vedit.anno_empty"))
+            return
+        args, out, total = self.build_annotate_args(text=text,
+                                                    img_path=img_path)
+        self._start_op(tr("op.annotate"), args, out, total)
+
+    def build_annotate_args(self, text: str = "", img_path: str = None):
+        """Build the ffmpeg annotation command (testable standalone).
+
+        Returns (args, out_path, total_duration)."""
+        src = Path(self.path)
+        stamp = self._stamp_png(text) if text else Path(img_path)
+        out = paths.exports_dir() / f"{src.stem}_annotated.mp4"
+        w = self.meta[1]
+        t0 = max(0.0, min(self.anno_t0.value(), self.anno_t1.value()))
+        t1 = min(self.meta[4], max(self.anno_t0.value(),
+                                   self.anno_t1.value()))
+        if t1 - t0 < 0.1:
+            t0, t1 = 0.0, self.meta[4]
+        scale = "" if text else f"scale={max(64, int(w * 0.4))}:-2,"
+        fc = (f"[1:v]{scale}format=rgba[st];[0:v][st]"
+              f"overlay={self._anno_pos_expr()}"
+              f":enable='between(t,{t0:.2f},{t1:.2f})'[v]")
+        args = ["-i", str(src), "-i", str(stamp), "-filter_complex", fc,
+                "-map", "[v]", "-map", "0:a?",
+                "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
+                "-c:a", "aac", "-movflags", "+faststart", str(out)]
+        return args, out, self.meta[4]
+
+    def _pick_anno_img(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("vedit.anno_img"), str(paths.screenshots_dir()),
+            "Images (*.png *.jpg *.jpeg *.webp)")
+        if path:
+            self.do_annotate(img_path=path)
 
     def do_trim(self):
         if not self.path:

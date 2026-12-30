@@ -215,7 +215,33 @@ class RecordPage(QWidget):
         self.cursor_cb = QCheckBox(tr("record.cursor"))
         self.cursor_cb.setChecked(bool(s.get("rec_cursor_marker", True)))
         g.addWidget(self.cursor_cb, 3, 0, 1, 2)
+        self.webcam_cb = QCheckBox(tr("record.webcam"))
+        self.webcam_cb.setChecked(bool(s.get("rec_webcam", False)))
+        g.addWidget(self.webcam_cb, 3, 2, 1, 1)
+        self.webcam_size = QComboBox()
+        for label, data in ((tr("webcam.small"), "small"),
+                            (tr("webcam.medium"), "medium"),
+                            (tr("webcam.large"), "large")):
+            self.webcam_size.addItem(label, data)
+        self.webcam_size.setCurrentIndex(
+            {"small": 0, "medium": 1, "large": 2}.get(
+                s.get("rec_webcam_size", "medium"), 1))
+        self.webcam_size.setToolTip(tr("record.webcam"))
+        g.addWidget(self.webcam_size, 3, 3, 1, 1)
         v.addLayout(g)
+
+        pos_row = QHBoxLayout()
+        pos_row.addWidget(QLabel(tr("record.webcam_pos")))
+        self.webcam_pos = QComboBox()
+        for label, data in ((tr("wm.br"), "br"), (tr("wm.bl"), "bl"),
+                            (tr("wm.tr"), "tr"), (tr("wm.tl"), "tl")):
+            self.webcam_pos.addItem(label, data)
+        self.webcam_pos.setCurrentIndex(
+            {"br": 0, "bl": 1, "tr": 2, "tl": 3}.get(
+                s.get("rec_webcam_pos", "br"), 0))
+        pos_row.addWidget(self.webcam_pos)
+        pos_row.addStretch(1)
+        v.addLayout(pos_row)
 
         self.start_btn = QPushButton(tr("record.start"))
         self.start_btn.setProperty("variant", "primary")
@@ -266,6 +292,9 @@ class RecordPage(QWidget):
         s.set("rec_quality", self.quality.currentData())
         s.set("rec_countdown", int(self.countdown.value()))
         s.set("rec_cursor_marker", self.cursor_cb.isChecked())
+        s.set("rec_webcam", self.webcam_cb.isChecked())
+        s.set("rec_webcam_size", self.webcam_size.currentData())
+        s.set("rec_webcam_pos", self.webcam_pos.currentData())
         self.startRequested.emit({
             "source": "full" if self.source.currentIndex() == 0 else "region",
             "monitor": self.monitor.currentIndex(),
@@ -274,6 +303,9 @@ class RecordPage(QWidget):
             "quality": self.quality.currentData(),
             "countdown": int(self.countdown.value()),
             "cursor": self.cursor_cb.isChecked(),
+            "webcam": self.webcam_cb.isChecked(),
+            "webcam_size": self.webcam_size.currentData(),
+            "webcam_pos": self.webcam_pos.currentData(),
         })
 
     def set_state(self, state: str, elapsed: float = 0.0, extra: str = ""):
@@ -494,7 +526,7 @@ class SettingsPage(QWidget):
         self.hotkey_edits = {}
         pairs = [("snip", "hotkey.snip"), ("fullscreen", "hotkey.fullscreen"),
                  ("window", "hotkey.window"), ("record", "hotkey.record"),
-                 ("stop", "hotkey.stop")]
+                 ("stop", "hotkey.stop"), ("quick", "hotkey.quick")]
         for key, label_key in pairs:
             row = QHBoxLayout()
             row.addWidget(QLabel(tr(label_key)))

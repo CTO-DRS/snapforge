@@ -21,6 +21,7 @@ from PySide6.QtCore import QObject, Signal
 
 from app.utils import paths
 from app.utils.tools import ffmpeg_exe, run_ffmpeg
+from app.core.webcam import WEB_SIZES
 
 QUALITY_CRF = {"high": 18, "medium": 23, "low": 28}
 
@@ -34,6 +35,9 @@ class RecorderConfig:
     cursor_marker: bool = True
     out_dir: Path = None
     basename: str = "Recording"
+    webcam: bool = False          # picture-in-picture camera
+    webcam_size: str = "medium"   # small | medium | large
+    webcam_pos: str = "br"        # br | bl | tr | tl
 
 
 @dataclass
@@ -114,6 +118,15 @@ class Recorder(QObject):
         self._video_thread = threading.Thread(
             target=self._video_loop, name="snapforge-video", daemon=True)
         self._video_thread.start()
+        self._webcam = None
+        if getattr(cfg, "webcam", False):
+            from app.core.webcam import WebcamRecorder, camera_available
+            if camera_available():
+                self._webcam = WebcamRecorder(cfg.basename)
+                self._webcam.failed.connect(lambda _e: self.error.emit("camera"))
+                self._webcam.start()
+            else:
+                self.error.emit("no_webcam")
         if cfg.audio and cfg.audio != "none":
             sources = {"mic": ["mic"], "system": ["system"],
                        "both": ["mic", "system"]}.get(cfg.audio, [])
@@ -128,6 +141,8 @@ class Recorder(QObject):
         if self._running and not self._paused:
             self._paused = True
             self._pause_started = time.perf_counter()
+            if self._webcam is not None:
+                self._webcam.pause()
             self._set_state("paused")
 
     def resume(self):
@@ -135,6 +150,8 @@ class Recorder(QObject):
             self._paused_total += time.perf_counter() - self._pause_started
             self._pause_started = None
             self._paused = False
+            if self._webcam is not None:
+                self._webcam.resume()
             self._set_state("recording")
 
     def stop(self):
@@ -144,6 +161,9 @@ class Recorder(QObject):
             self._paused_total += time.perf_counter() - self._pause_started
             self._pause_started = None
         self._running = False
+        if self._webcam is not None:
+            self._webcam.stop()
+            self._webcam = None
         self._set_state("processing")
         threading.Thread(target=self._finalize,
                          name="snapforge-finalize", daemon=True).start()
@@ -337,6 +357,14 @@ class Recorder(QObject):
         # prepare ONE audio track: concat segments per source, then mix sources
         audio_track = self._prepare_audio_track(tmp, cfg.basename, audios)
 
+        # webcam picture-in-picture (optional)
+        cam_segs = sorted(tmp.glob(f"{cfg.basename}_cam_seg*.mp4"))
+        cam_list = None
+        if cam_segs:
+            cam_list = tmp / f"{cfg.basename}_cam_list.txt"
+            cam_list.write_text(
+                "\n".join(f"file '{c.as_posix()}'" for c in cam_segs), "utf-8")
+
         enc = ["-c:v", "libx264", "-crf", str(crf), "-preset", "veryfast",
                "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
         if len(videos) == 1:
@@ -346,8 +374,32 @@ class Recorder(QObject):
             vlist.write_text("\n".join(f"file '{v.as_posix()}'" for v in videos),
                              "utf-8")
             args = ["-f", "concat", "-safe", "0", "-i", vlist]
+        if cam_list is not None:
+            args += ["-f", "concat", "-safe", "0", "-i", cam_list]
         if audio_track is not None:
-            args += ["-i", audio_track, "-map", "0:v:0", "-map", "1:a:0",
+            args += ["-i", audio_track]
+        if cam_list is not None:
+            pip_w = max(64, int(cfg.region["width"]
+                               * WEB_SIZES.get(cfg.webcam_size, 0.22)))
+            pw = pip_w // 2 * 2
+            mx = max(16, int(cfg.region["width"] * 0.02))
+            my = max(16, int(cfg.region["height"] * 0.03))
+            pos = {
+                "br": f"main_w-overlay_w-{mx}:main_h-overlay_h-{my}",
+                "bl": f"{mx}:main_h-overlay_h-{my}",
+                "tr": f"main_w-overlay_w-{mx}:{my}",
+                "tl": f"{mx}:{my}",
+            }.get(cfg.webcam_pos, f"main_w-overlay_w-{mx}:main_h-overlay_h-{my}")
+            fc = (f"[1:v]scale={pw}:-2[cam];"
+                  f"[0:v][cam]overlay={pos}:shortest=0[v]")
+            args += ["-filter_complex", fc, "-map", "[v]"]
+            if audio_track is not None:
+                args += ["-map", "2:a:0", *enc, "-c:a", "aac", "-b:a", "160k",
+                         "-shortest"]
+            else:
+                args += [*enc, "-an"]
+        elif audio_track is not None:
+            args += ["-map", "0:v:0", "-map", "1:a:0",
                      *enc, "-c:a", "aac", "-b:a", "160k", "-shortest"]
         else:
             args += [*enc, "-an"]

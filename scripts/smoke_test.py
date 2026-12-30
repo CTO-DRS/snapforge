@@ -405,6 +405,115 @@ def main():
     ed2.close()
     print("    -> stitch, watermark, border all OK")
 
+    print("== enhance / pdf / quick popup / settings keys ==")
+    ed3 = EditorWindow(test_img)
+    import cv2 as _cv2
+    arr0 = _np2.frombuffer(ed3.canvas.base.bits(), _np2.uint8).sum()
+    ed3.canvas.auto_enhance()
+    assert ed3.canvas.base.width() == test_img.width(), "enhance changed dims"
+    assert _np2.frombuffer(ed3.canvas.base.bits(), _np2.uint8).sum() != arr0, \
+        "enhance had no effect"
+    ed3.canvas.sharpen()
+    ed3.canvas.grayscale()
+    assert ed3.canvas.base.width() == test_img.width()
+    ed3.canvas._dirty = False
+    ed3.close()
+    from app.utils.pdf import images_to_pdf, image_to_pdf
+    pdf_out = "/tmp/render/test_export.pdf"
+    ok = images_to_pdf([test_img, test_img], pdf_out)
+    assert ok and Path(pdf_out).stat().st_size > 1000, "pdf export failed"
+    assert Path(pdf_out).read_bytes()[:4] == b"%PDF", "not a PDF"
+    assert image_to_pdf(test_img, "/tmp/render/test_one.pdf")
+    from app.utils.share import build_multipart, extract_url
+    payload, ctype = build_multipart("/tmp/render/editor_export.png")
+    assert b"filename=" in payload and "multipart/form-data; boundary=" in ctype
+    assert extract_url('{"data":{"url":"https://tmpfiles.org/1/x.png"}}') == \
+        "https://tmpfiles.org/dl/1/x.png"
+    from app.ui.quick_popup import QuickPopup
+    qp = QuickPopup()
+    qp.popup()
+    for _ in range(60):
+        app.processEvents()
+        if qp._fx.opacity() >= 1.0 and qp.isVisible():
+            break
+        _time.sleep(0.01)
+    assert qp.isVisible(), "popup not visible"
+    assert qp._fx.opacity() >= 1.0, "popup fade-in did not finish"
+    from app.utils.settings import get_settings as _gs2
+    assert _gs2().get("hotkey_quick") == "ctrl+alt+q"
+    assert _gs2().get("rec_webcam_size") in ("small", "medium", "large")
+    qp._choose("snip")
+    for _ in range(40):
+        app.processEvents()
+        if qp._fully_hidden:
+            break
+        _time.sleep(0.01)
+    assert qp._fully_hidden, "popup smart hide failed"
+    qp.deleteLater()
+    print("    -> enhance, PDF, share-builder, quick popup OK")
+
+    print("== webcam PiP finalize ==")
+    import cv2 as _cv
+    from app.core import recorder as _R
+    from app.utils import paths as _pth
+    _base = f"pipsmoke_{int(_time.time())}"
+    _tmp = _pth.tmp_dir()
+    _vw = _cv.VideoWriter(str(_tmp / f"{_base}_seg0_1.mp4"),
+                          _cv.VideoWriter_fourcc(*"mp4v"), 15, (320, 240))
+    _fr = np.zeros((240, 320, 3), np.uint8)
+    _fr[:, :, 0] = 120
+    for _ in range(30):
+        _vw.write(_fr)
+    _vw.release()
+    _cw = _cv.VideoWriter(str(_tmp / f"{_base}_cam_seg0_1.mp4"),
+                          _cv.VideoWriter_fourcc(*"mp4v"), 24, (160, 120))
+    _cf = np.zeros((120, 160, 3), np.uint8)
+    _cf[:, :, 2] = 220
+    for _ in range(10):
+        _cw.write(_cf)
+    _cw.release()
+    _r = _R.Recorder()
+    _r._cfg = _R.RecorderConfig(
+        region={"left": 0, "top": 0, "width": 320, "height": 240}, fps=15,
+        audio="none", quality="medium", cursor_marker=False,
+        out_dir=_pth.recordings_dir(), basename=_base,
+        webcam=True, webcam_size="medium", webcam_pos="br")
+    _r._seg_counts = [30]
+    _res = _r._do_finalize()
+    assert _res.ok and _res.error == "", _res.error
+    _cap = _cv.VideoCapture(_res.path)
+    _ok, _f0 = _cap.read()
+    _cap.release()
+    # PiP = 22% of 320 = 70px wide, 16px margins -> sample its middle
+    _region = _f0[190:210, 250:300]
+    assert _region[:, :, 2].mean() > 150, "PiP missing from output"
+    print(f"    -> webcam PiP verified in {_res.path}")
+
+    print("== video annotation overlay ==")
+    from app.ui.video_editor import VideoEditorWindow as _VE2
+    _ve = _VE2(_res.path)
+    app.processEvents()
+    _ve.anno_text.setText("تعليق SnapForge")
+    _ve.anno_t0.setValue(0.0)
+    _ve.anno_t1.setValue(_ve.meta[4])
+    _args, _out, _total = _ve.build_annotate_args(text="تعليق SnapForge")
+    _ok, _err = run_ffmpeg(_args)
+    assert _ok, f"annotate failed: {_err[-300:]}"
+    assert Path(_out).exists() and Path(_out).stat().st_size > 1000
+    _c2 = _cv.VideoCapture(str(_out))
+    _n2 = _c2.get(_cv.CAP_PROP_FRAME_COUNT)
+    _c2.release()
+    assert _n2 > 5, f"annotated video empty: {_n2} frames"
+    print(f"    -> annotated video: {_n2:.0f} frames (Arabic text stamp)")
+    _ve.anno_t0.setValue(0.0); _ve.anno_t1.setValue(0.2)
+    _a2, _o2, _ = _ve.build_annotate_args(img_path="/tmp/render/editor_export.png")
+    _ok2, _err2 = run_ffmpeg(_a2)
+    assert _ok2, f"image stamp failed: {_err2[-300:]}"
+    assert Path(_o2).exists()
+    print("    -> image stamp overlay OK")
+    _ve.close()
+    app.processEvents()
+
     print("== region overlay logic (no display) ==")
     from app.ui import region_overlay
     check("overlay imports + session math", lambda: (

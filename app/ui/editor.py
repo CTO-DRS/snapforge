@@ -7,7 +7,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, QRect, QRectF, QPointF, QSize, Signal, QObject
+from PySide6.QtCore import (Qt, QRect, QRectF, QPointF, QSize, Signal,
+                            QObject, QTimer)
 from PySide6.QtGui import (QImage, QPixmap, QPainter, QColor, QPen, QFont,
                            QPainterPath, QBrush, QTransform, QAction,
                            QKeySequence, QIcon)
@@ -585,6 +586,64 @@ class Canvas(QGraphicsView):
         self.fit()
         return True
 
+    def _replace_base_np(self, arr, width):
+        """Swap the base image for a BGR numpy buffer of the same size
+        (annotations keep their coordinates — only pixel data changes)."""
+        import cv2
+        h = arr.shape[0]
+        out = QImage(arr.data, width, h, width * 3,
+                     QImage.Format.Format_BGR888).copy()
+        self.push_undo()
+        self._dirty = True
+        self.base = out
+        self._invalidate_caches()
+        self.rebuild()
+        self.fit()
+
+    def auto_enhance(self):
+        """CLAHE on luminance + gentle unsharp mask (one-click clarity)."""
+        if self.base is None:
+            return
+        import cv2
+        img = self.base.convertToFormat(QImage.Format.Format_BGR888)
+        h, w = img.height(), img.width()
+        bpl = img.bytesPerLine()
+        arr = np.frombuffer(img.constBits(), np.uint8).reshape(h, bpl)
+        arr = np.ascontiguousarray(arr[:, : w * 3].reshape(h, w, 3))
+        lab = cv2.cvtColor(arr, cv2.COLOR_BGR2LAB)
+        lab[:, :, 0] = cv2.createCLAHE(clipLimit=2.0,
+                                       tileGridSize=(8, 8)).apply(lab[:, :, 0])
+        out = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+        blur = cv2.GaussianBlur(out, (0, 0), 2.0)
+        out = cv2.addWeighted(out, 1.35, blur, -0.35, 0)
+        self._replace_base_np(out, w)
+
+    def sharpen(self):
+        if self.base is None:
+            return
+        import cv2
+        img = self.base.convertToFormat(QImage.Format.Format_BGR888)
+        h, w = img.height(), img.width()
+        bpl = img.bytesPerLine()
+        arr = np.frombuffer(img.constBits(), np.uint8).reshape(h, bpl)
+        arr = np.ascontiguousarray(arr[:, : w * 3].reshape(h, w, 3))
+        blur = cv2.GaussianBlur(arr, (0, 0), 2.2)
+        out = cv2.addWeighted(arr, 1.55, blur, -0.55, 0)
+        self._replace_base_np(out, w)
+
+    def grayscale(self):
+        if self.base is None:
+            return
+        import cv2
+        img = self.base.convertToFormat(QImage.Format.Format_BGR888)
+        h, w = img.height(), img.width()
+        bpl = img.bytesPerLine()
+        arr = np.frombuffer(img.constBits(), np.uint8).reshape(h, bpl)
+        arr = np.ascontiguousarray(arr[:, : w * 3].reshape(h, w, 3))
+        out = cv2.cvtColor(cv2.cvtColor(arr, cv2.COLOR_BGR2GRAY),
+                           cv2.COLOR_GRAY2BGR)
+        self._replace_base_np(out, w)
+
     # ---------- zoom / export ----------
     def zoom(self, factor: float):
         self.scale(factor, factor)
@@ -745,6 +804,11 @@ class EditorWindow(QMainWindow):
         self._act(tb, "md.photo_library", tr("editor.append_image"),
                   self._append_image)
         self._act(tb, "md.grid_on", tr("editor.border"), self._add_border)
+        self._act(tb, "md.auto_fix", tr("editor.enhance"), self.canvas.auto_enhance)
+        self._act(tb, "md.auto_fix", tr("editor.sharpen"), self.canvas.sharpen)
+        self._act(tb, "md.gray", tr("editor.gray"), self.canvas.grayscale)
+        self._act(tb, "md.pdf", tr("editor.pdf"), self._export_pdf)
+        self._act(tb, "md.share", tr("editor.share"), self._share_image)
         tb.addSeparator()
         self._act(tb, "md.zoom_out", tr("editor.zoom_out"),
                   lambda: self.canvas.zoom(0.8))
@@ -880,6 +944,47 @@ class EditorWindow(QMainWindow):
         if ok:
             self.canvas.add_border(t, self.color)
             self.sync_status()
+
+    def _export_pdf(self):
+        img = self.canvas.export_image()
+        if img is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("editor.pdf"), str(paths.exports_dir()
+                                        / f"Snap_{timestamp_str()}.pdf"),
+            "PDF (*.pdf)")
+        if not path:
+            return
+        from app.utils.pdf import image_to_pdf
+        if image_to_pdf(img, path):
+            self.statusBar().showMessage(
+                trf("editor.saved", name=Path(path).name), 5000)
+        else:
+            QMessageBox.warning(self, APP_NAME, tr("editor.pdf_fail"))
+
+    def _share_image(self):
+        img = self.canvas.export_image()
+        if img is None:
+            return
+        # share needs a real file — stage the export in the tmp dir
+        tmp_png = paths.tmp_dir() / f"share_{timestamp_str()}.png"
+        img.save(str(tmp_png), "PNG")
+        self.statusBar().showMessage(tr("share.uploading"))
+        from app.utils.share import share_file_async
+
+        def done(url, err):
+            tmp_png.unlink(missing_ok=True)
+            QTimer.singleShot(0, lambda: self._share_done(url, err))
+        share_file_async(str(tmp_png), done)
+
+    def _share_done(self, url, err):
+        if url:
+            copy_text_to_clipboard(url)
+            self.statusBar().showMessage(trf("share.link_copied", url=url),
+                                         15000)
+        else:
+            QMessageBox.warning(self, APP_NAME,
+                            trf("share.failed", err=err))
 
     def sync_status(self):
         if self.canvas.base is None:

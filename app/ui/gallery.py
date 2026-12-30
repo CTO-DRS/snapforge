@@ -3,7 +3,7 @@ import os
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QObject, QSize
+from PySide6.QtCore import Qt, Signal, QObject, QSize, QTimer
 from PySide6.QtGui import QImage, QPixmap, QAction, QIcon
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QComboBox,
@@ -227,6 +227,12 @@ class GalleryPage(QWidget):
         a_reveal = menu.addAction(icon("md.folder"), tr("gallery.reveal"))
         a_rename = menu.addAction(icon("md.edit"), tr("gallery.rename"))
         a_cpath = menu.addAction(icon("md.link"), tr("gallery.copy_path"))
+        a_share = menu.addAction(icon("md.share"), tr("gallery.share"))
+        multi_imgs = all(
+            Path(p).suffix.lower() in IMG_EXTS
+            for p in self._selected_paths()) and len(self.list.selectedItems()) > 1
+        a_pdfm = menu.addAction(icon("md.pdf"), tr("gallery.pdf_multi"))
+        a_pdfm.setVisible(multi_imgs)
         menu.addSeparator()
         multi = len(self.list.selectedItems()) > 1
         a_del = menu.addAction(icon("md.delete"), tr("gallery.delete"))
@@ -254,6 +260,10 @@ class GalleryPage(QWidget):
             reveal_in_explorer(path)
         elif chosen.name == tr("gallery.copy_path"):
             QApplication.clipboard().setText(path)
+        elif chosen == a_share:
+            self._share(path)
+        elif chosen == a_pdfm:
+            self._pdf_multi()
         elif chosen.name == tr("gallery.rename"):
             self._rename(path)
         elif chosen.name == tr("gallery.delete"):
@@ -277,6 +287,42 @@ class GalleryPage(QWidget):
     def _selected_paths(self):
         return [it.data(Qt.ItemDataRole.UserRole)
                 for it in self.list.selectedItems()]
+
+    def _share(self, path):
+        self.status.setText(tr("share.uploading"))
+        from app.utils.share import share_file_async
+
+        def done(url, err):
+            QTimer.singleShot(0, lambda: self._share_done(url, err))
+        share_file_async(path, done)
+
+    def _share_done(self, url, err):
+        if url:
+            QApplication.clipboard().setText(url)
+            self.status.setText(trf("share.link_copied", url=url))
+        else:
+            self.status.setText(trf("share.failed", err=err))
+
+    def _pdf_multi(self):
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QFileDialog
+        imgs = []
+        for p in self._selected_paths():
+            im = QImage(p)
+            if not im.isNull():
+                imgs.append(im)
+        if not imgs:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("gallery.pdf_multi"),
+            str(paths.exports_dir() / "SnapForge.pdf"), "PDF (*.pdf)")
+        if not path:
+            return
+        from app.utils.pdf import images_to_pdf
+        if images_to_pdf(imgs, path):
+            self.status.setText(trf("editor.saved", name=Path(path).name))
+        else:
+            QMessageBox.warning(self, APP_NAME, tr("editor.pdf_fail"))
 
     def _delete(self, paths):
         paths = [p for p in paths if p]
