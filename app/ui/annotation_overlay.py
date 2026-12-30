@@ -1,4 +1,4 @@
-"""Live screen annotation during recording.
+"""Live screen annotation during recording — advanced toolset.
 
 A frameless, always-on-top, fully transparent window is placed over the
 recorded region. Whatever is drawn on it is part of the composited screen,
@@ -6,18 +6,29 @@ so the recorder (mss GDI capture) records it directly — no post-processing
 needed. Draw mode intercepts the mouse inside the region; toggling it off
 returns the mouse to the apps below.
 
-Strokes are plain polylines with a selected color/width. Right-click
-undoes the last stroke, Esc or the ✕ button exits draw mode."""
-from PySide6.QtCore import Qt, QPoint, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+Tools: pen, highlighter (translucent), line, arrow, rectangle, ellipse,
+text (inline editor committed with Enter). Right-click undoes the last
+item, Esc or the ✕ button exits draw mode."""
+from PySide6.QtCore import Qt, QPoint, Signal, QRect
+from PySide6.QtGui import QColor, QPainter, QPen, QFont
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QFrame, QToolButton,
-                               QLabel, QApplication)
+                               QLabel, QApplication, QLineEdit)
 
-from app.i18n import tr, trf
+from app.i18n import tr
 from app.ui.theme import icon, PALETTES
 
 PALETTE = ["#ff4d5e", "#ffb020", "#22c3ae", "#3aa0ff", "#ffffff"]
 WIDTHS = [3, 5, 9, 14]
+TOOLS = [
+    ("pen", "md.create", "tool.pen.hint"),
+    ("hl", "md.highlight", "tool.marker.hint"),
+    ("line", "md.show_chart", "tool.line.hint"),
+    ("arrow", "md.arrow_forward", "tool.arrow.hint"),
+    ("rect", "md.crop_square", "tool.rect.hint"),
+    ("ellipse", "md.radio_button_unchecked", "tool.ellipse.hint"),
+    ("text", "md.text_format", "tool.text.hint"),
+]
+HL_ALPHA = 110
 
 
 class AnnotationOverlay(QWidget):
@@ -28,26 +39,42 @@ class AnnotationOverlay(QWidget):
                          | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
-        self._strokes = []          # {"c": hex, "w": int, "pts": [QPoint]}
+        self.setMouseTracking(True)
+        self._items = []            # committed annotation dicts
         self._current = None
+        self._tool = "pen"
         self._color = PALETTE[0]
         self._width = WIDTHS[1]
         self._buttons = {}
+        self._tool_buttons = {}
+        self._editor = None
 
         box = QFrame(self)
         box.setObjectName("card")
         lay = QHBoxLayout(box)
         lay.setContentsMargins(10, 6, 10, 6)
-        lay.setSpacing(6)
+        lay.setSpacing(5)
         title = QLabel(tr("rec.annotate"))
         title.setObjectName("cardTitle")
         lay.addWidget(title)
+        lay.addSpacing(4)
+        for key, ico, tip in TOOLS:
+            b = QToolButton()
+            b.setIcon(icon(ico))
+            b.setFixedSize(26, 26)
+            b.setCheckable(True)
+            b.setToolTip(tr(tip))
+            b.clicked.connect(lambda _=False, k=key: self.set_tool(k))
+            lay.addWidget(b)
+            self._tool_buttons[key] = b
+        self.set_tool("pen")
+        lay.addSpacing(4)
         for c in PALETTE:
             b = QToolButton()
-            b.setFixedSize(20, 20)
+            b.setFixedSize(18, 18)
             b.setCheckable(True)
             b.setStyleSheet(
-                f"background:{c};border-radius:10px;border:2px solid "
+                f"background:{c};border-radius:9px;border:2px solid "
                 f"{PALETTES['dark']['border']};")
             b.clicked.connect(lambda _=False, col=c: self.set_color(col))
             lay.addWidget(b)
@@ -85,14 +112,22 @@ class AnnotationOverlay(QWidget):
         """Cover the given logical region and enter draw mode."""
         self.setGeometry(rect)
         self._box.move(8, 8)
-        self._strokes = []
+        self._items = []
         self._current = None
         self.show()
         self.raise_()
 
     def exit_mode(self):
+        self._close_editor()
         self.hide()
         self.closed.emit()
+
+    def set_tool(self, key):
+        self._tool = key
+        for k, b in self._tool_buttons.items():
+            b.setChecked(k == key)
+        if key != "text":
+            self._close_editor()
 
     def set_color(self, c):
         self._color = c
@@ -105,7 +140,7 @@ class AnnotationOverlay(QWidget):
         self._paint_width_icon()
 
     def _paint_width_icon(self):
-        from PySide6.QtGui import QIcon, QPixmap, QPainter
+        from PySide6.QtGui import QIcon, QPixmap
         pm = QPixmap(24, 24)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
@@ -118,32 +153,94 @@ class AnnotationOverlay(QWidget):
 
     # ---------- drawing ----------
     def undo(self):
-        if self._strokes:
-            self._strokes.pop()
+        if self._items:
+            self._items.pop()
             self.update()
 
     def clear_all(self):
-        self._strokes.clear()
+        self._items.clear()
         self._current = None
+        self._close_editor()
         self.update()
 
     def _start_stroke(self, pos):
-        self._current = {"c": self._color, "w": self._width, "pts": [pos]}
+        self._current = {"t": self._tool, "c": self._color,
+                         "w": self._width, "pts": [pos]}
 
     def _add_point(self, pos):
         if self._current is not None:
             self._current["pts"].append(pos)
 
     def _end_stroke(self):
-        if self._current is not None and len(self._current["pts"]) > 1:
-            self._strokes.append(self._current)
+        cur = self._current
         self._current = None
+        if cur is None:
+            return
+        tool = cur["t"]
+        if tool in ("pen", "hl"):
+            if len(cur["pts"]) > 1:
+                self._items.append(cur)
+        else:
+            if len(cur["pts"]) < 2:
+                return
+            p1, p2 = cur["pts"][0], cur["pts"][-1]
+            r = QRect(p1, p2).normalized()
+            if tool == "rect":
+                self._items.append({"t": "rect", "c": cur["c"],
+                                    "w": cur["w"], "r": r})
+            elif tool == "ellipse":
+                self._items.append({"t": "ellipse", "c": cur["c"],
+                                    "w": cur["w"], "r": r})
+            elif tool in ("line", "arrow"):
+                self._items.append({"t": tool, "c": cur["c"],
+                                    "w": cur["w"], "p1": p1, "p2": p2})
         self.update()
+
+    def _open_text_editor(self, pos):
+        self._close_editor()
+        self._editor = QLineEdit(self)
+        self._editor.setStyleSheet(
+            f"background:{PALETTES['dark']['panel']};"
+            f"color:{PALETTES['dark']['text']};"
+            f"border:2px solid {self._color};"
+            f"border-radius:6px; padding:4px 8px; font-size:16px;")
+        self._editor.move(pos)
+        self._editor.resize(260, 34)
+        self._editor.show()
+        self._editor.setFocus()
+        self._editor.returnPressed.connect(lambda: self._commit_text(pos))
+        self._editor.installEventFilter(self)
+
+    def _commit_text(self, pos):
+        if self._editor is None:
+            return
+        s = self._editor.text().strip()
+        if s:
+            self._items.append({"t": "text", "c": self._color,
+                                "p": pos, "s": s, "w": self._width})
+            self.update()
+        self._close_editor()
+
+    def _close_editor(self):
+        if self._editor is not None:
+            self._editor.deleteLater()
+            self._editor = None
+
+    def eventFilter(self, obj, event):
+        if obj is self._editor and event.type() == event.Type.KeyPress:
+            if event.key() == Qt.Key_Escape:
+                self._close_editor()
+                return True
+        return super().eventFilter(obj, event)
 
     # ---------- events ----------
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self._start_stroke(e.position().toPoint())
+            pos = e.position().toPoint()
+            if self._tool == "text":
+                self._open_text_editor(pos)
+            else:
+                self._start_stroke(pos)
         elif e.button() == Qt.RightButton:
             self.undo()
         e.accept()
@@ -155,25 +252,80 @@ class AnnotationOverlay(QWidget):
         e.accept()
 
     def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.LeftButton and self._current is not None:
+            self._add_point(e.position().toPoint())
             self._end_stroke()
         e.accept()
 
     def keyPressEvent(self, e):
-        if e.key() == Qt.Key_Escape:
+        if e.key() == Qt.Key_Escape and self._editor is None:
             self.exit_mode()
         super().keyPressEvent(e)
+
+    # ---------- painting ----------
+    def _arrow_head(self, p, p1, p2, size):
+        import math
+        ang = math.atan2(p2.y() - p1.y(), p2.x() - p1.x())
+        for off in (2.6, -2.6):
+            wx = p2.x() - size * math.cos(ang + off)
+            wy = p2.y() - size * math.sin(ang + off)
+            p.drawLine(p2, QPoint(int(wx), int(wy)))
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.setPen(Qt.NoPen)
-        p.setBrush(Qt.NoBrush)
-        for s in self._strokes + ([self._current] if self._current else []):
-            pen = QPen(QColor(s["c"]), s["w"], Qt.PenStyle.SolidLine,
-                       Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-            p.setPen(pen)
-            pts = s["pts"]
-            for i in range(1, len(pts)):
-                p.drawLine(pts[i - 1], pts[i])
+        items = self._items
+        if self._current is not None:
+            cur = dict(self._current)
+            if self._current["t"] in ("rect", "ellipse", "line", "arrow") \
+                    and len(cur["pts"]) >= 2:
+                p1, p2 = cur["pts"][0], cur["pts"][-1]
+                r = QRect(p1, p2).normalized()
+                if self._current["t"] == "rect":
+                    cur = {"t": "rect", "c": cur["c"], "w": cur["w"], "r": r}
+                elif self._current["t"] == "ellipse":
+                    cur = {"t": "ellipse", "c": cur["c"], "w": cur["w"],
+                           "r": r}
+                else:
+                    cur = {"t": self._current["t"], "c": cur["c"],
+                           "w": cur["w"], "p1": p1, "p2": p2}
+            items = items + [cur]
+        for a in items:
+            t = a["t"]
+            if t in ("pen", "hl"):
+                pen = QPen(QColor(a["c"]),
+                           a["w"] * (3 if t == "hl" else 1),
+                           Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                           Qt.PenJoinStyle.RoundJoin)
+                if t == "hl":
+                    col = QColor(a["c"])
+                    col.setAlpha(HL_ALPHA)
+                    pen.setColor(col)
+                p.setPen(pen)
+                pts = a["pts"]
+                for i in range(1, len(pts)):
+                    p.drawLine(pts[i - 1], pts[i])
+            elif t == "rect":
+                p.setPen(QPen(QColor(a["c"]), a["w"]))
+                p.drawRect(a["r"])
+            elif t == "ellipse":
+                p.setPen(QPen(QColor(a["c"]), a["w"]))
+                p.drawEllipse(a["r"])
+            elif t in ("line", "arrow"):
+                p.setPen(QPen(QColor(a["c"]), a["w"], Qt.PenStyle.SolidLine,
+                              Qt.PenCapStyle.RoundCap))
+                p.drawLine(a["p1"], a["p2"])
+                if t == "arrow":
+                    self._arrow_head(p, a["p1"], a["p2"], 6 + a["w"] * 1.5)
+            elif t == "text":
+                f = QFont()
+                f.setPixelSize(max(16, 14 + a["w"] * 2))
+                f.setBold(True)
+                p.setFont(f)
+                shadow = QColor(0, 0, 0, 170)
+                for dx, dy in ((2, 2), (-2, 2), (2, -2), (-2, -2)):
+                    p.setPen(shadow)
+                    p.drawText(a["p"] + QPoint(dx, dy), a["s"])
+                p.setPen(QColor(a["c"]))
+                p.drawText(a["p"], a["s"])
         p.end()

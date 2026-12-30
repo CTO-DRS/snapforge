@@ -583,7 +583,7 @@ def main():
     for i in range(20):
         ao._add_point(_QP(50 + i * 10, 50 + i * 5))
     ao._end_stroke()
-    assert len(ao._strokes) == 1 and len(ao._strokes[0]["pts"]) == 21
+    assert len(ao._items) == 1 and len(ao._items[0]["pts"]) == 21
     # the stroke is actually painted: render and check pixels
     shot = QImage(640, 400, QImage.Format.Format_ARGB32)
     shot.fill(0)
@@ -596,10 +596,10 @@ def main():
     assert arr9.max() > 0, "annotation not painted"
     # undo + clear
     ao.undo()
-    assert len(ao._strokes) == 0
+    assert len(ao._items) == 0
     ao._start_stroke(_QP(10, 10)); ao._add_point(_QP(90, 10)); ao._end_stroke()
     ao.clear_all()
-    assert len(ao._strokes) == 0
+    assert len(ao._items) == 0
     ao.exit_mode()
     assert not ao.isVisible()
     ao.deleteLater()
@@ -615,6 +615,85 @@ def main():
     assert got == [True, False]
     rt.close()
     print("    -> live annotation overlay + toolbar toggle OK")
+
+    print("== advanced annotation tools ==")
+    ao2 = _AO()
+    ao2.show_for_rect(_QRect(0, 0, 640, 400))
+    app.processEvents()
+    assert ao2.isVisible() and ao2.width() == 640
+    assert ao2._tool == "pen"
+    # rectangle via drag handlers
+    ao2.set_tool("rect")
+    assert ao2._tool_buttons["rect"].isChecked()
+    ao2._start_stroke(_QP(40, 40))
+    ao2._add_point(_QP(200, 150))
+    ao2._end_stroke()
+    assert len(ao2._items) == 1 and ao2._items[0]["t"] == "rect"
+    # arrow shape
+    ao2.set_tool("arrow")
+    ao2._start_stroke(_QP(10, 300))
+    ao2._add_point(_QP(160, 350))
+    ao2._end_stroke()
+    assert ao2._items[-1]["t"] == "arrow"
+    # text item via commit path
+    ao2.set_tool("text")
+    ao2._open_text_editor(_QP(120, 60))
+    assert ao2._editor is not None and ao2._editor.isVisible()
+    ao2._editor.setText("مرحبًا")
+    ao2._commit_text(_QP(120, 60))
+    assert ao2._editor is None and ao2._items[-1]["t"] == "text" \
+        and ao2._items[-1]["s"] == "مرحبًا"
+    # highlighter + ellipse
+    ao2.set_tool("hl")
+    ao2._start_stroke(_QP(10, 200)); ao2._add_point(_QP(300, 200))
+    ao2._end_stroke()
+    assert ao2._items[-1]["t"] == "hl"
+    ao2.set_tool("ellipse")
+    ao2._start_stroke(_QP(300, 100)); ao2._add_point(_QP(500, 220))
+    ao2._end_stroke()
+    assert ao2._items[-1]["t"] == "ellipse"
+    # all shapes painted: render and check non-transparent pixels
+    shot2 = QImage(640, 400, QImage.Format.Format_ARGB32)
+    shot2.fill(0)
+    p10 = QPainter(shot2)
+    ao2.render(p10, _QP(0, 0))
+    p10.end()
+    import numpy as _np5
+    arr10 = _np5.frombuffer(shot2.constBits(), _np5.uint8).reshape(
+        400, shot2.bytesPerLine())
+    assert arr10.max() > 0, "advanced tools not painted"
+    # undo removes last (ellipse), clear removes rest
+    ao2.undo()
+    assert ao2._items[-1]["t"] == "hl"
+    ao2.clear_all()
+    assert len(ao2._items) == 0
+    ao2.exit_mode()
+    assert not ao2.isVisible()
+    ao2.deleteLater()
+
+    print("== performance OSD ==")
+    from app.ui.perf_osd import PerfOSD
+    osd = PerfOSD(get_fps=lambda: 29.6)
+    osd.show_for_rect(_QRect(0, 0, 800, 600))
+    app.processEvents()
+    assert osd.isVisible()
+    txt = osd.label.text()
+    assert "CPU" in txt and "RAM" in txt and "30 fps" in txt, txt
+    osd.refresh()
+    assert osd.label.text().startswith("CPU"), osd.label.text()
+    osd.close()
+    osd.deleteLater()
+    # toolbar exposes the OSD toggle
+    rt2 = _RT()
+    assert rt2.osd_btn.isCheckable()
+    got2 = []
+    rt2.osdToggled.connect(lambda v: got2.append(v))
+    rt2.osd_btn.setChecked(True)
+    assert got2 == [True]
+    rt2.close()
+    from app.utils.settings import get_settings as _gs4
+    assert _gs4().get("rec_perf_osd") in (True, False)
+    print("    -> advanced tools + perf OSD OK")
 
     print("== video annotation overlay ==")
     from app.ui.video_editor import VideoEditorWindow as _VE2

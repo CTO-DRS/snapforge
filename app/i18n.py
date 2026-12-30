@@ -376,6 +376,8 @@ _STRINGS = {
                             "undo, Esc to exit",
                             "وضع الرسم مفعّل — اسحب للرسم، النقر الأيمن "
                             "للتراجع، Esc للخروج"),
+    "rec.osd_tip": ("Toggle performance OSD (CPU / RAM / fps)",
+                    "لوحة الأداء (المعالج / الذاكرة / الإطارات)"),
     "anno.clear": ("Clear all strokes", "مسح كل الرسومات"),
     "anno.close_tip": ("Exit draw mode", "الخروج من وضع الرسم"),
     "anno.width_tip": ("Cycle stroke width", "تدوير سماكة الخط"),

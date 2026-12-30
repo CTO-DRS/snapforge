@@ -5,6 +5,7 @@ from PyInstaller.utils.hooks import collect_all
 datas = [("assets", "assets")]
 binaries = []
 hiddenimports = [
+    "psutil",
     "keyboard",
     "mss",
     "qtawesome",

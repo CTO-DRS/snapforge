@@ -32,6 +32,7 @@ DEFAULTS = {
     "rec_webcam": False,
     "rec_webcam_size": "medium",   # small | medium | large
     "rec_webcam_pos": "br",        # br | bl | tr | tl
+    "rec_perf_osd": False,         # CPU/RAM/fps OSD while recording
     "hotkey_quick": "ctrl+alt+q",  # quick-capture popup
     "hotkey_snip": "ctrl+alt+s",
     "hotkey_fullscreen": "ctrl+alt+f",

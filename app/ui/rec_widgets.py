@@ -101,9 +101,10 @@ def run_countdown(seconds: int, screen=None) -> bool:
 
 class RecToolbar(QFrame):
     """Small always-on-top floating bar with timer, live fps, pause,
-    annotate toggle and stop."""
+    annotate toggle, perf-OSD toggle and stop."""
     pauseToggled = Signal(bool)
     annotateToggled = Signal(bool)
+    osdToggled = Signal(bool)
     stopClicked = Signal()
 
     def __init__(self, get_fps=None):
@@ -141,6 +142,12 @@ class RecToolbar(QFrame):
         self.anno_btn.setCheckable(True)
         self.anno_btn.setToolTip(tr("rec.annotate_tip"))
         self.anno_btn.toggled.connect(self.annotateToggled.emit)
+        self.osd_btn = QToolButton()
+        self.osd_btn.setText("📊")
+        self.osd_btn.setFixedSize(30, 30)
+        self.osd_btn.setCheckable(True)
+        self.osd_btn.setToolTip(tr("rec.osd_tip"))
+        self.osd_btn.toggled.connect(self.osdToggled.emit)
         stop = QToolButton()
         stop.setText("⏹")
         stop.setFixedSize(30, 30)
@@ -150,6 +157,7 @@ class RecToolbar(QFrame):
         lay.addWidget(self.time_label)
         lay.addWidget(self.pause_btn)
         lay.addWidget(self.anno_btn)
+        lay.addWidget(self.osd_btn)
         lay.addWidget(stop)
 
         outer = QHBoxLayout(self)

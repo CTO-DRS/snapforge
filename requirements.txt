@@ -8,3 +8,4 @@ imageio-ffmpeg>=0.4.9
 keyboard>=0.13.5
 pytesseract>=0.3.10
 pyaudiowpatch>=0.2.12.6; sys_platform == "win32"
+psutil>=5.9
