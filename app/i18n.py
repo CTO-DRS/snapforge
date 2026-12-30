@@ -34,6 +34,13 @@ _STRINGS = {
     "capture.scroll.desc": ("Select a region — it scrolls, captures and "
                             "stitches automatically",
                             "حدد منطقة — تُمرَّر وتُلتقط وتُدمج تلقائيًا"),
+    "capture.textgrab": ("Text Grab (OCR)", "نص فوري (OCR)"),
+    "capture.textgrab.desc": ("Select any region — its text goes straight "
+                              "to the clipboard",
+                              "حدد أي منطقة — ينتقل نصها إلى الحافظة فورًا"),
+    "toast.textgrab_done": ("Text copied — {preview}", "نُسخ النص — {preview}"),
+    "scroll.progress": ("Scrolling… {n}s  ·  {hint}", "تمرير… {n} ث · {hint}"),
+    "scroll.cancel_hint": ("Esc to cancel", "Esc للإلغاء"),
     "toast.scroll_running": ("Scrolling capture running — will open in the "
                              "editor when done…",
                              "اللقطة التمريرية تعمل — ستُفتح في المحرر عند "
@@ -100,6 +107,17 @@ _STRINGS = {
                             "فتح المحرر مباشرة بعد كل لقطة"),
     "settings.autostart": ("Start SnapForge when Windows starts",
                            "تشغيل SnapForge عند إقلاع ويندوز"),
+    "settings.start_minimized": ("Start hidden in the system tray",
+                                 "البدء مخفيًا في شريط النظام"),
+    "settings.export": ("Export settings", "تصدير الإعدادات"),
+    "settings.import": ("Import settings", "استيراد الإعدادات"),
+    "settings.export_done": ("Settings exported.", "تم تصدير الإعدادات."),
+    "settings.import_done": ("Imported {n} settings. Restart SnapForge to "
+                             "apply everything.",
+                             "استُوردت {n} إعدادات. أعد تشغيل SnapForge "
+                             "لتطبيق كل شيء."),
+    "settings.io_fail": ("Could not read/write the settings file.",
+                         "تعذر قراءة/كتابة ملف الإعدادات."),
     "settings.screenshots": ("Screenshots", "اللقطات"),
     "settings.share_host": ("Share host", "خدمة الرفع"),
     "host.tmpfiles": ("tmpfiles.org (expiry)", "tmpfiles.org (منتهية الصلاحية)"),
@@ -128,6 +146,8 @@ _STRINGS = {
     "hotkey.record": ("Record", "تسجيل"),
     "hotkey.stop": ("Stop recording", "إيقاف التسجيل"),
     "hotkey.quick": ("Quick capture popup", "الزر المنبثق السريع"),
+    "hotkey.textgrab": ("Text Grab (OCR to clipboard)",
+                        "نص فوري (OCR إلى الحافظة)"),
     "settings.about": ("About", "حول"),
     "about.text": ("{app} {v} — Capture. Record. Edit. All in one.\n"
                    "Built with PySide6, OpenCV, mss and ffmpeg.",

@@ -24,6 +24,7 @@ from app.ui.region_overlay import select as select_region_overlay
 from app.ui.rec_widgets import RecToolbar, run_countdown
 from app.ui.annotation_overlay import AnnotationOverlay
 from app.ui.perf_osd import PerfOSD
+from app.ui.scroll_progress import ScrollProgressCard
 from app.ui.editor import EditorWindow
 from app.ui.video_editor import VideoEditorWindow
 from app.ui.pin_window import PinWindow
@@ -139,6 +140,7 @@ class MainWindow(QMainWindow):
         self.capture_page.windowRequested.connect(self.do_window_capture)
         self.capture_page.pinRequested.connect(self.do_region_pin)
         self.capture_page.scrollRequested.connect(self.do_scroll_capture)
+        self.capture_page.textGrabRequested.connect(self.do_text_grab)
         self.capture_page.pasteRequested.connect(self._paste_from_clipboard)
         self.capture_page.recordRequested.connect(self._goto_record)
         self.capture_page.recentOpened.connect(self._open_any_file)
@@ -263,7 +265,8 @@ class MainWindow(QMainWindow):
             self.show_normal()
             return
         # stay hidden while scrolling so nothing covers the page
-        self._toast(APP_NAME, tr("toast.scroll_running"))
+        card = ScrollProgressCard()
+        card.show_for_rect(sel["rect"])
 
         def work():
             from app.utils.scroll_capture import ScrollSession, scroll_wheel_at
@@ -275,10 +278,18 @@ class MainWindow(QMainWindow):
             def grab():
                 return capture.grab_region(rect)
 
-            session = ScrollSession(grab, lambda: scroll_wheel_at(cx, cy))
+            session = ScrollSession(grab, lambda: scroll_wheel_at(cx, cy),
+                                    should_cancel=card.cancelled,
+                                    progress_cb=lambda _n: card.refresh())
             img = session.run()
+            user_cancelled = card.cancelled()
+            card.deleteLater()
 
             def done():
+                if user_cancelled:
+                    if img is not None and not img.isNull():
+                        self.open_image_in_editor(img)
+                    return
                 self.show_normal()
                 if img is None or img.isNull():
                     self._toast(APP_NAME, tr("toast.capture_failed"))
@@ -286,6 +297,56 @@ class MainWindow(QMainWindow):
                     self.open_image_in_editor(img)
             QTimer.singleShot(0, done)
         threading.Thread(target=work, daemon=True).start()
+
+    def do_text_grab(self):
+        """Text Grab: select a region -> OCR -> text straight to the
+        clipboard (PowerToys-style flow, no editor round-trip)."""
+        if self._capture_busy():
+            return
+        was_visible = self.isVisible()
+        self.hide() if was_visible else None
+        sel = select_region_overlay("region")
+        if not sel:
+            self.show_normal()
+            return
+        img = capture.grab_region(sel["rect"])
+        self.show_normal()
+        if img is None or img.isNull():
+            self._toast(APP_NAME, tr("toast.capture_failed"))
+            return
+        from app.core import ocr
+        if not ocr.available():
+            self._toast(APP_NAME, tr("editor.ocr_unavailable"))
+            return
+        self.statusBar().showMessage(tr("editor.ocr_running"))
+
+        def work():
+            from app.utils.settings import get_settings
+            lang = get_settings().get("ocr_lang", "eng")
+            try:
+                text = ocr.extract_text(img, lang) or ""
+            except Exception as e:
+                text = ""
+                err = str(e)[:200]
+            else:
+                err = ""
+            QTimer.singleShot(0, lambda: self._text_grab_done(text, err))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _text_grab_done(self, text, err):
+        self.statusBar().showMessage("", 0)
+        text = (text or "").strip()
+        if err:
+            self._toast(APP_NAME, trf("editor.ocr_failed", err=err))
+            return
+        if not text:
+            self._toast(APP_NAME, tr("editor.ocr_empty"))
+            return
+        from app.utils.tools import copy_text_to_clipboard
+        copy_text_to_clipboard(text)
+        preview = text[:80] + ("…" if len(text) > 80 else "")
+        self._toast(APP_NAME, trf("toast.textgrab_done", preview=preview))
+        self.statusBar().showMessage(preview, 10000)
 
     def _make_pin(self, img):
         pin = PinWindow(img)
@@ -519,6 +580,7 @@ class MainWindow(QMainWindow):
             "record": s.get("hotkey_record"),
             "stop": s.get("hotkey_stop"),
             "quick": s.get("hotkey_quick"),
+            "textgrab": s.get("hotkey_textgrab"),
         })
 
     def _hotkey(self, action):
@@ -533,6 +595,8 @@ class MainWindow(QMainWindow):
                 self.quick.hide_popup()
             else:
                 self.quick.popup()
+        elif action == "textgrab":
+            self.do_text_grab()
         elif action == "record":
             if self.recorder.is_active():
                 self.recorder.stop()

@@ -36,6 +36,7 @@ class CapturePage(QWidget):
     pinRequested = Signal()
     pasteRequested = Signal()
     scrollRequested = Signal()
+    textGrabRequested = Signal()
     recentOpened = Signal(str)
 
     def __init__(self):
@@ -88,6 +89,10 @@ class CapturePage(QWidget):
              tr("capture.pin.desc"), "—", self.pinRequested),
             (icon("md.swap_vertical"), tr("capture.scroll"),
              tr("capture.scroll.desc"), "—", self.scrollRequested),
+            (icon("md.text_recognition"), tr("capture.textgrab"),
+             tr("capture.textgrab.desc"),
+             str(st.get("hotkey_textgrab", "ctrl+alt+t")).title(),
+             self.textGrabRequested),
         ]
         for i, (ic, title, sub, hotkey, sig) in enumerate(cards):
             f = _card()
@@ -395,10 +400,21 @@ class SettingsPage(QWidget):
         self.autoeditor_cb.setChecked(bool(s.get("auto_open_editor")))
         self.autostart_cb = QCheckBox(tr("settings.autostart"))
         self.autostart_cb.setChecked(bool(s.get("autostart")))
+        self.startmin_cb = QCheckBox(tr("settings.start_minimized"))
+        self.startmin_cb.setChecked(bool(s.get("start_minimized")))
         for cb in (self.tray_cb, self.autocopy_cb, self.autoeditor_cb,
-                   self.autostart_cb):
+                   self.autostart_cb, self.startmin_cb):
             cb.toggled.connect(self._save_general)
             v.addWidget(cb)
+        io_row = QHBoxLayout()
+        exp_b = QPushButton(icon("md.save"), tr("settings.export"))
+        exp_b.clicked.connect(self._export_settings)
+        imp_b = QPushButton(icon("md.folder_open"), tr("settings.import"))
+        imp_b.clicked.connect(self._import_settings)
+        io_row.addWidget(exp_b)
+        io_row.addWidget(imp_b)
+        io_row.addStretch(1)
+        v.addLayout(io_row)
         lay.addWidget(f)
 
         # ---- screenshots ----
@@ -545,7 +561,8 @@ class SettingsPage(QWidget):
         self.hotkey_edits = {}
         pairs = [("snip", "hotkey.snip"), ("fullscreen", "hotkey.fullscreen"),
                  ("window", "hotkey.window"), ("record", "hotkey.record"),
-                 ("stop", "hotkey.stop"), ("quick", "hotkey.quick")]
+                 ("stop", "hotkey.stop"), ("quick", "hotkey.quick"),
+                 ("textgrab", "hotkey.textgrab")]
         for key, label_key in pairs:
             row = QHBoxLayout()
             row.addWidget(QLabel(tr(label_key)))
@@ -637,9 +654,46 @@ class SettingsPage(QWidget):
         s.set("auto_copy", self.autocopy_cb.isChecked())
         s.set("auto_open_editor", self.autoeditor_cb.isChecked())
         s.set("autostart", self.autostart_cb.isChecked())
+        s.set("start_minimized", self.startmin_cb.isChecked())
         if os.name == "nt":
             from app.core.windows_api import set_autostart
             set_autostart(self.autostart_cb.isChecked())
+
+    def _export_settings(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("settings.export"), str(Path.home()
+                                            / "snapforge_settings.json"),
+            "JSON (*.json)")
+        if not path:
+            return
+        if get_settings().export_to(path):
+            QMessageBox.information(self, APP_NAME,
+                                tr("settings.export_done"))
+        else:
+            QMessageBox.warning(self, APP_NAME, tr("settings.io_fail"))
+
+    def _import_settings(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("settings.import"), str(Path.home()),
+            "JSON (*.json)")
+        if not path:
+            return
+        n = get_settings().import_from(path)
+        if n:
+            box = QMessageBox(self)
+            box.setWindowTitle(APP_NAME)
+            box.setIcon(QMessageBox.Information)
+            box.setText(trf("settings.import_done", n=n))
+            now_btn = box.addButton(tr("settings.restart_now"),
+                                    QMessageBox.AcceptRole)
+            box.addButton(tr("settings.restart_later"),
+                          QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is now_btn:
+                from app.utils.tools import restart_app
+                restart_app()
+        else:
+            QMessageBox.warning(self, APP_NAME, tr("settings.io_fail"))
 
     def _save_shots(self):
         s = get_settings()

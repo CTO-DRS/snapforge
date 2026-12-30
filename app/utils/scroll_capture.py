@@ -44,12 +44,15 @@ class ScrollSession:
     """
 
     def __init__(self, grab_fn, scroll_fn, max_steps=25,
-                 settle=SETTLE_S, progress_cb=None):
+                 settle=SETTLE_S, progress_cb=None, should_cancel=None,
+                 max_seconds=120):
         self.grab_fn = grab_fn
         self.scroll_fn = scroll_fn
         self.max_steps = max_steps
         self.settle = settle
         self.progress_cb = progress_cb
+        self.should_cancel = should_cancel   # callable -> bool (e.g. Esc)
+        self.max_seconds = max_seconds       # hard time budget
 
     def run(self) -> QImage | None:
         first = self.grab_fn()
@@ -57,12 +60,23 @@ class ScrollSession:
             return None
         acc = first.convertToFormat(QImage.Format.Format_ARGB32)
         prev = acc
+        start = time.monotonic()
         for step in range(self.max_steps):
             if self.progress_cb is not None:
                 self.progress_cb(step + 1)
+            if self.should_cancel is not None and self.should_cancel():
+                break
+            if time.monotonic() - start > self.max_seconds:
+                break
             if not self.scroll_fn():
                 break
-            time.sleep(self.settle)
+            # short sleeps so a cancel request is honored mid-settle
+            remaining = self.settle
+            while remaining > 0:
+                if self.should_cancel is not None and self.should_cancel():
+                    return acc
+                time.sleep(min(0.05, remaining))
+                remaining -= 0.05
             frame = self.grab_fn()
             if frame is None or frame.isNull():
                 break

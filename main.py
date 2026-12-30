@@ -75,7 +75,11 @@ def main():
 
     from app.ui.main_window import MainWindow
     win = MainWindow()
-    win.show()
+    if settings.get("start_minimized", False):
+        # tray icon is live; the window opens via the tray / second launch
+        win.hide()
+    else:
+        win.show()
 
     # second launches land here: any incoming IPC = "show the window"
     if server is not None:

@@ -33,6 +33,8 @@ DEFAULTS = {
     "rec_webcam_size": "medium",   # small | medium | large
     "rec_webcam_pos": "br",        # br | bl | tr | tl
     "rec_perf_osd": False,         # CPU/RAM/fps OSD while recording
+    "start_minimized": False,      # launch hidden in the tray
+    "hotkey_textgrab": "ctrl+alt+t",  # OCR region -> clipboard
     "hotkey_quick": "ctrl+alt+q",  # quick-capture popup
     "hotkey_snip": "ctrl+alt+s",
     "hotkey_fullscreen": "ctrl+alt+f",
@@ -86,6 +88,35 @@ class Settings(QObject):
         self.save()
         for k in DEFAULTS:
             self.changed.emit(k)
+
+    def export_to(self, path) -> bool:
+        """Write all current settings as a portable JSON file."""
+        try:
+            payload = {"_app": "SnapForge", "_settings_version": 1,
+                       "settings": dict(self._data)}
+            Path(str(path)).write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False), "utf-8")
+            return True
+        except Exception:
+            return False
+
+    def import_from(self, path) -> int:
+        """Load known keys from an exported file. Returns the number of
+        keys applied (settings are saved but NOT emitted — restart
+        recommended after importing)."""
+        applied = 0
+        try:
+            raw = json.loads(Path(str(path)).read_text("utf-8"))
+            data = raw.get("settings", raw) if isinstance(raw, dict) else {}
+            for k, v in data.items():
+                if k in DEFAULTS:
+                    self._data[k] = v
+                    applied += 1
+            if applied:
+                self.save()
+            return applied
+        except Exception:
+            return 0
 
 
 def get_settings() -> Settings:

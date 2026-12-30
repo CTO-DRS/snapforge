@@ -695,6 +695,84 @@ def main():
     assert _gs4().get("rec_perf_osd") in (True, False)
     print("    -> advanced tools + perf OSD OK")
 
+    print("== scroll cancel + budget ==")
+    from app.utils.scroll_capture import ScrollSession as _SS
+    _calls = {"n": 0}
+
+    def grab_always():
+        return qimg(slice(0, view_h))
+
+    def scroll_always():
+        _calls["n"] += 1
+        return True
+
+    sess_c = _SS(grab_always, scroll_always, max_steps=50, settle=0.2,
+                 should_cancel=lambda: True)
+    img_c = sess_c.run()
+    assert img_c is not None and _calls["n"] == 0, \
+        "cancel flag must stop before scrolling"
+    sess_t = _SS(grab_always, scroll_always, max_steps=50, settle=0.5,
+                 max_seconds=0)
+    img_t = sess_t.run()
+    assert img_t is not None and _calls["n"] <= 1, \
+        "time budget must stop the loop immediately"
+    from app.ui.scroll_progress import ScrollProgressCard as _SPC
+    spc = _SPC()
+    spc.show_for_rect(_QRect(0, 0, 800, 600))
+    app.processEvents()
+    assert spc.isVisible()
+    assert "Esc" in spc.label.text()
+    spc.close()
+    spc.deleteLater()
+    print("    -> scroll cancel flag, time budget, progress card OK")
+
+    print("== settings export/import ==")
+    import json as _json
+    from app.utils.settings import Settings
+    s_src = _gs4()
+    s_src.set("wm_enabled", True)
+    s_src.set("wm_text", "exported")
+    exp_path = "/tmp/render/settings_export.json"
+    assert s_src.export_to(exp_path), "export failed"
+    raw = _json.loads(Path(exp_path).read_text("utf-8"))
+    assert raw["_app"] == "SnapForge" and "settings" in raw
+    s_fresh = Settings()
+    from app.utils.settings import DEFAULTS as _DEF
+    s_fresh._data = dict(_DEF)
+    n = s_fresh.import_from(exp_path)
+    assert n >= 2, f"import applied only {n} keys"
+    assert s_fresh.get("wm_text") == "exported"
+    assert s_fresh.get("wm_enabled") is True
+    bad = Settings()
+    bad._data = dict(_DEF)
+    assert bad.import_from("/tmp/render/nonexistent.json") == 0
+    assert _gs4().get("start_minimized") is False
+    assert _gs4().get("hotkey_textgrab") == "ctrl+alt+t"
+    s_src.set("wm_enabled", False)
+    s_src.set("wm_text", "")
+    print("    -> settings export/import roundtrip OK")
+
+    print("== text grab flow ==")
+    from app.core import ocr as _ocr_mod
+    assert hasattr(MainWindow, "do_text_grab")
+    assert hasattr(MainWindow, "_text_grab_done")
+    # clipboard pipeline with a stubbed OCR result (no tesseract needed)
+    from app.utils.tools import copy_text_to_clipboard
+    assert copy_text_to_clipboard("سطر تجريبي")
+    QApplication.clipboard().setText("سطر تجريبي")
+    assert QApplication.clipboard().text() == "سطر تجريبي"
+    from PySide6.QtCore import QTimer as _QT
+    win3 = MainWindow()
+    win3._text_grab_done("Hello SnapForge 123", "")
+    app.processEvents()
+    assert QApplication.clipboard().text() == "Hello SnapForge 123"
+    win3._text_grab_done("", "")
+    win3._text_grab_done("x", "boom")
+    app.processEvents()
+    win3.close()
+    app.processEvents()
+    print("    -> text grab clipboard flow OK")
+
     print("== video annotation overlay ==")
     from app.ui.video_editor import VideoEditorWindow as _VE2
     _ve = _VE2(_res.path)
