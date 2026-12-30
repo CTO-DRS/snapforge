@@ -22,6 +22,7 @@ from app.utils.tools import (copy_pixmap_to_clipboard, timestamp_str,
 from app.ui.theme import icon, apply_theme
 from app.ui.region_overlay import select as select_region_overlay
 from app.ui.rec_widgets import RecToolbar, run_countdown
+from app.ui.annotation_overlay import AnnotationOverlay
 from app.ui.editor import EditorWindow
 from app.ui.video_editor import VideoEditorWindow
 from app.ui.pin_window import PinWindow
@@ -52,6 +53,8 @@ class MainWindow(QMainWindow):
         self._editors: list[QWidget] = []
         self._pins: list[QWidget] = []
         self._rec_toolbar: RecToolbar | None = None
+        self._anno_overlay: AnnotationOverlay | None = None
+        self._rec_region_logical = None
 
         # ---------- UI ----------
         root = QWidget()
@@ -418,8 +421,10 @@ class MainWindow(QMainWindow):
         if self.recorder.start(rcfg):
             tb = RecToolbar(get_fps=lambda: self.recorder.actual_fps())
             tb.pauseToggled.connect(self._rec_pause_toggled)
+            tb.annotateToggled.connect(self._toggle_annotation)
             tb.stopClicked.connect(self.recorder.stop)
             self._rec_toolbar = tb
+            self._rec_region_logical = logical_rect
             tb.place_for_rect(logical_rect)
             tb.show()
             tb.raise_()
@@ -434,6 +439,23 @@ class MainWindow(QMainWindow):
         else:
             self.recorder.resume()
 
+    def _toggle_annotation(self, on):
+        """Live draw mode: transparent overlay over the recorded region —
+        what is drawn is captured by the recorder directly."""
+        if on and self._rec_toolbar is not None:
+            if self._anno_overlay is None:
+                self._anno_overlay = AnnotationOverlay()
+                self._anno_overlay.closed.connect(self._anno_closed)
+            self._anno_overlay.show_for_rect(self._rec_region_logical)
+            self._rec_toolbar.raise_()
+            self._toast(APP_NAME, tr("rec.annotate_active"))
+        elif self._anno_overlay is not None:
+            self._anno_overlay.exit_mode()
+
+    def _anno_closed(self):
+        if self._rec_toolbar is not None:
+            self._rec_toolbar.anno_btn.setChecked(False)
+
     def _rec_state(self, state):
         self.record_page.set_state(state, self.recorder.elapsed())
         if state in ("recording", "paused"):
@@ -445,6 +467,9 @@ class MainWindow(QMainWindow):
         if state in ("idle", "processing") and self._rec_toolbar is not None:
             self._rec_toolbar.close()
             self._rec_toolbar = None
+            if self._anno_overlay is not None:
+                self._anno_overlay.exit_mode()
+                self._anno_overlay = None
             self.tray.setToolTip(APP_NAME)
 
     def _mux_progress(self, frac):

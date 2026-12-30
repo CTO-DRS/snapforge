@@ -368,6 +368,17 @@ _STRINGS = {
     "toast.new_version": ("New version {v} available!\n{url}",
                           "إصدار جديد {v} متوفر!\n{url}"),
     "state.fps": ("{t}  ·  {fps} fps", "{t}  ·  {fps} إطار/ث"),
+    "rec.annotate": ("Annotate", "تعليق بالرسم"),
+    "rec.annotate_tip": ("Draw on screen while recording — it is captured "
+                         "in the video",
+                         "ارسم على الشاشة أثناء التسجيل — يُسجَّل في الفيديو"),
+    "rec.annotate_active": ("Draw mode on — drag to draw, right-click to "
+                            "undo, Esc to exit",
+                            "وضع الرسم مفعّل — اسحب للرسم، النقر الأيمن "
+                            "للتراجع، Esc للخروج"),
+    "anno.clear": ("Clear all strokes", "مسح كل الرسومات"),
+    "anno.close_tip": ("Exit draw mode", "الخروج من وضع الرسم"),
+    "anno.width_tip": ("Cycle stroke width", "تدوير سماكة الخط"),
     "status.hotkeys_on": ("Hotkeys active", "الاختصارات العامة مفعّلة"),
     "status.hotkeys_off": ("Global hotkeys unavailable on this system",
                            "الاختصارات العامة غير متاحة على هذا النظام"),

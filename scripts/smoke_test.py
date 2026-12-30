@@ -570,6 +570,52 @@ def main():
     assert _gs3().get("share_host") in ("tmpfiles", "0x0", "catbox")
     print("    -> translation parser, share hosts OK")
 
+    print("== live annotation overlay ==")
+    from PySide6.QtCore import QPoint as _QP
+    from app.ui.annotation_overlay import AnnotationOverlay as _AO
+    ao = _AO()
+    ao.show_for_rect(_QRect(0, 0, 640, 400))
+    app.processEvents()
+    assert ao.isVisible() and ao.width() == 640
+    # draw a stroke programmatically (same handlers the mouse events call)
+    ao.set_color("#ff4d5e")
+    ao._start_stroke(_QP(50, 50))
+    for i in range(20):
+        ao._add_point(_QP(50 + i * 10, 50 + i * 5))
+    ao._end_stroke()
+    assert len(ao._strokes) == 1 and len(ao._strokes[0]["pts"]) == 21
+    # the stroke is actually painted: render and check pixels
+    shot = QImage(640, 400, QImage.Format.Format_ARGB32)
+    shot.fill(0)
+    p9 = QPainter(shot)
+    ao.render(p9, _QP(0, 0))
+    p9.end()
+    import numpy as _np4
+    arr9 = _np4.frombuffer(shot.constBits(), _np4.uint8).reshape(
+        400, shot.bytesPerLine())
+    assert arr9.max() > 0, "annotation not painted"
+    # undo + clear
+    ao.undo()
+    assert len(ao._strokes) == 0
+    ao._start_stroke(_QP(10, 10)); ao._add_point(_QP(90, 10)); ao._end_stroke()
+    ao.clear_all()
+    assert len(ao._strokes) == 0
+    ao.exit_mode()
+    assert not ao.isVisible()
+    ao.deleteLater()
+    # RecToolbar exposes the annotate toggle
+    from app.ui.rec_widgets import RecToolbar as _RT
+    rt = _RT()
+    assert rt.anno_btn.isCheckable()
+    got = []
+    rt.annotateToggled.connect(lambda v: got.append(v))
+    rt.anno_btn.setChecked(True)
+    assert got == [True]
+    rt.anno_btn.setChecked(False)
+    assert got == [True, False]
+    rt.close()
+    print("    -> live annotation overlay + toolbar toggle OK")
+
     print("== video annotation overlay ==")
     from app.ui.video_editor import VideoEditorWindow as _VE2
     _ve = _VE2(_res.path)

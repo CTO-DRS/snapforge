@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QWidget, QLabel, QHBoxLayout, QToolButton,
 from app.core import capture
 from app.i18n import tr, trf
 from app.utils.settings import get_settings
-from app.ui.theme import PALETTES
+from app.ui.theme import PALETTES, icon
 
 
 class CountdownOverlay(QWidget):
@@ -100,8 +100,10 @@ def run_countdown(seconds: int, screen=None) -> bool:
 
 
 class RecToolbar(QFrame):
-    """Small always-on-top floating bar with timer, live fps, pause and stop."""
+    """Small always-on-top floating bar with timer, live fps, pause,
+    annotate toggle and stop."""
     pauseToggled = Signal(bool)
+    annotateToggled = Signal(bool)
     stopClicked = Signal()
 
     def __init__(self, get_fps=None):
@@ -133,6 +135,12 @@ class RecToolbar(QFrame):
         self.pause_btn.setText("⏸")
         self.pause_btn.setFixedSize(30, 30)
         self.pause_btn.clicked.connect(self._toggle_pause)
+        self.anno_btn = QToolButton()
+        self.anno_btn.setIcon(icon("md.create"))
+        self.anno_btn.setFixedSize(30, 30)
+        self.anno_btn.setCheckable(True)
+        self.anno_btn.setToolTip(tr("rec.annotate_tip"))
+        self.anno_btn.toggled.connect(self.annotateToggled.emit)
         stop = QToolButton()
         stop.setText("⏹")
         stop.setFixedSize(30, 30)
@@ -141,6 +149,7 @@ class RecToolbar(QFrame):
         lay.addWidget(self.dot)
         lay.addWidget(self.time_label)
         lay.addWidget(self.pause_btn)
+        lay.addWidget(self.anno_btn)
         lay.addWidget(stop)
 
         outer = QHBoxLayout(self)
