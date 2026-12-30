@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QMainWindow, QGraphicsView, QGraphicsScene,
                                QWidget, QHBoxLayout, QVBoxLayout, QColorDialog,
                                QFileDialog, QMessageBox, QSizePolicy, QFrame,
                                QApplication, QInputDialog, QDialog,
-                               QPlainTextEdit, QPushButton)
+                               QPlainTextEdit, QPushButton, QComboBox)
 
 from app import APP_NAME
 from app.i18n import tr, trf
@@ -1044,22 +1044,57 @@ class EditorWindow(QMainWindow):
         self.statusBar().showMessage("", 0)
         dlg = QDialog(self)
         dlg.setWindowTitle(f"{APP_NAME} — {tr('editor.ocr_title')}")
-        dlg.resize(560, 440)
+        dlg.resize(560, 480)
         v = QVBoxLayout(dlg)
         edit = QPlainTextEdit()
         edit.setReadOnly(True)
         edit.setPlainText(text)
-        v.addWidget(edit)
+        v.addWidget(edit, 2)
+        translated = QPlainTextEdit()
+        translated.setReadOnly(True)
+        translated.setPlaceholderText(tr("editor.translated_hint"))
+        translated.hide()
+        v.addWidget(translated, 2)
         row = QHBoxLayout()
-        row.addStretch(1)
+        lang_combo = QComboBox()
+        lang_combo.addItem(tr("translate.to_ar"), "ar")
+        lang_combo.addItem(tr("translate.to_en"), "en")
+        row.addWidget(lang_combo)
+        tr_b = QPushButton(icon("md.translate"), tr("editor.translate"))
+        tr_b.setProperty("variant", "primary")
+        row.addWidget(tr_b)
         copy_b = QPushButton(tr("gallery.copy_image"))
-        copy_b.clicked.connect(lambda: copy_text_to_clipboard(text))
+        copy_b.clicked.connect(lambda: copy_text_to_clipboard(
+            translated.toPlainText() if translated.isVisible() else text))
         close_b = QPushButton("OK")
         close_b.setProperty("variant", "primary")
         close_b.clicked.connect(dlg.accept)
         row.addWidget(copy_b)
         row.addWidget(close_b)
         v.addLayout(row)
+
+        def do_translate():
+            tr_b.setEnabled(False)
+            tr_b.setText(tr("translate.translating"))
+            target = lang_combo.currentData()
+
+            def work():
+                from app.utils.translate import translate_text
+                out, err = translate_text(text, target=target)
+                QTimer.singleShot(0, lambda: _tr_done(out, err))
+            threading.Thread(target=work, daemon=True).start()
+
+        def _tr_done(out, err):
+            tr_b.setEnabled(True)
+            tr_b.setText(tr("editor.translate"))
+            if out:
+                translated.setPlainText(out)
+                translated.show()
+            else:
+                QMessageBox.warning(dlg, APP_NAME,
+                                trf("translate.failed", err=err))
+
+        tr_b.clicked.connect(do_translate)
         dlg.exec()
 
     # ---------- print ----------

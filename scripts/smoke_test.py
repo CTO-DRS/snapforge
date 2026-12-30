@@ -489,6 +489,87 @@ def main():
     assert _region[:, :, 2].mean() > 150, "PiP missing from output"
     print(f"    -> webcam PiP verified in {_res.path}")
 
+    print("== scrolling capture engine ==")
+    from app.utils.scroll_capture import ScrollSession, images_equal
+    # synthetic tall page (2400px) viewed through a 320x240 viewport
+    page_w, page_h, view_h, step = 320, 2400, 240, 180
+    rng3 = np.random.default_rng(11)
+    page = rng3.integers(40, 220, (page_h, page_w, 3), dtype=np.uint8)
+    page = np.ascontiguousarray(page)
+
+    def qimg(rows_slice):
+        arr = np.ascontiguousarray(page[rows_slice])
+        return QImage(arr.tobytes(), page_w, arr.shape[0], 3 * page_w,
+                      QImage.Format.Format_RGB888).copy()
+
+    state = {"y": 0}
+
+    def grab():
+        y = state["y"]
+        end = min(page_h, y + view_h)
+        view = qimg(slice(y, end))
+        if end - y < view_h:  # bottom of page: pad by repeating last row
+            pad = np.ascontiguousarray(np.repeat(arr_bottom_view(y, end),
+                                                 view_h - (end - y), axis=0))
+            full = np.vstack([np.ascontiguousarray(
+                page[y:end]), pad])
+            return QImage(full.tobytes(), page_w, view_h, 3 * page_w,
+                          QImage.Format.Format_RGB888).copy()
+        return view
+
+    def arr_bottom_view(y, end):
+        return page[end - 1:end, :, :]
+
+    def scroll():
+        if state["y"] + view_h >= page_h:
+            return False
+        state["y"] = min(page_h - view_h, state["y"] + step)
+        return True
+
+    sess = ScrollSession(grab, scroll, max_steps=30, settle=0.0)
+    stitched = sess.run()
+    assert stitched is not None and not stitched.isNull()
+    # bottom reached: page_h - view_h = 2160 rows of unique content
+    assert stitched.height() == page_h - view_h + view_h, \
+        f"stitch height {stitched.height()} != {page_h}"
+    print(f"    -> stitched {page_h}px page into {stitched.height()}px image")
+    # same-frame termination: static page -> single frame result
+    state2 = {"y": 0}
+
+    def scroll2():
+        return True  # wheel spins but page never moves (bottom)
+
+    sess2 = ScrollSession(grab, scroll2, max_steps=8, settle=0.0)
+    img2 = sess2.run()
+    assert img2.height() == view_h, "static page should yield one viewport"
+    assert images_equal(qimg(slice(0, view_h)), qimg(slice(0, view_h)))
+    print("    -> scroll capture engine OK")
+
+    print("== translation + share hosts ==")
+    from app.utils.translate import parse_gtx, translate_text
+    assert parse_gtx('[[["مرحبًا","hello",null,null,10]],null,"en"]') == "مرحبًا"
+    try:
+        out, err = translate_text("Hello SnapForge", target="ar")
+        if out:
+            print(f"    -> live translation: {out[:40]!r}")
+        else:
+            print(f"    -> translation live check skipped: {err[:60]}")
+    except Exception as e:
+        print(f"    -> translation live check skipped: {type(e).__name__}")
+    from app.utils.share import HOSTS, upload_file
+    assert set(HOSTS) == {"tmpfiles", "0x0", "catbox"}
+    payload2, ct2 = build_multipart("/tmp/render/editor_export.png",
+                                    "fileToUpload", {"reqtype": "fileupload"})
+    assert b"reqtype" in payload2 and b"fileToUpload" in payload2
+    try:
+        url2, err2 = upload_file("/tmp/render/editor_export.png", host="0x0")
+        print(f"    -> 0x0.st live upload: {url2 or err2[:60]}")
+    except Exception as e:
+        print(f"    -> 0x0 live check skipped: {type(e).__name__}")
+    from app.utils.settings import get_settings as _gs3
+    assert _gs3().get("share_host") in ("tmpfiles", "0x0", "catbox")
+    print("    -> translation parser, share hosts OK")
+
     print("== video annotation overlay ==")
     from app.ui.video_editor import VideoEditorWindow as _VE2
     _ve = _VE2(_res.path)

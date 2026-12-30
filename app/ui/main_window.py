@@ -101,6 +101,7 @@ class MainWindow(QMainWindow):
                                ("tray.fullscreen", "fullscreen"),
                                ("tray.window", "window"),
                                ("tray.pin", "pin"),
+                               ("tray.scroll", "scroll"),
                                ("tray.record", "record"),
                                ("tray.stop", "stop_rec")):
             a = menu.addAction(tr(label_key))
@@ -132,6 +133,7 @@ class MainWindow(QMainWindow):
         self.capture_page.fullscreenRequested.connect(self.do_fullscreen_capture)
         self.capture_page.windowRequested.connect(self.do_window_capture)
         self.capture_page.pinRequested.connect(self.do_region_pin)
+        self.capture_page.scrollRequested.connect(self.do_scroll_capture)
         self.capture_page.pasteRequested.connect(self._paste_from_clipboard)
         self.capture_page.recordRequested.connect(self._goto_record)
         self.capture_page.recentOpened.connect(self._open_any_file)
@@ -243,6 +245,42 @@ class MainWindow(QMainWindow):
             self._toast(APP_NAME, tr("toast.capture_failed"))
             return
         self._make_pin(img)
+
+    def do_scroll_capture(self):
+        """Automatic scrolling capture: select a region, the app scrolls,
+        captures and stitches until the page bottom is reached."""
+        if self._capture_busy():
+            return
+        was_visible = self.isVisible()
+        self.hide() if was_visible else None
+        sel = select_region_overlay("region")
+        if not sel:
+            self.show_normal()
+            return
+        # stay hidden while scrolling so nothing covers the page
+        self._toast(APP_NAME, tr("toast.scroll_running"))
+
+        def work():
+            from app.utils.scroll_capture import ScrollSession, scroll_wheel_at
+            rect = sel["rect"]
+            ph = sel["physical"]
+            cx = ph["left"] + ph["width"] // 2
+            cy = ph["top"] + ph["height"] // 2
+
+            def grab():
+                return capture.grab_region(rect)
+
+            session = ScrollSession(grab, lambda: scroll_wheel_at(cx, cy))
+            img = session.run()
+
+            def done():
+                self.show_normal()
+                if img is None or img.isNull():
+                    self._toast(APP_NAME, tr("toast.capture_failed"))
+                else:
+                    self.open_image_in_editor(img)
+            QTimer.singleShot(0, done)
+        threading.Thread(target=work, daemon=True).start()
 
     def _make_pin(self, img):
         pin = PinWindow(img)
@@ -517,6 +555,7 @@ class MainWindow(QMainWindow):
                "fullscreen": self.do_fullscreen_capture,
                "window": self.do_window_capture,
                "pin": self.do_region_pin,
+               "scroll": self.do_scroll_capture,
                "record": lambda: self.record_page.emit_start_request(),
                "stop_rec": self.recorder.stop}
         fns.get(key, lambda: None)()

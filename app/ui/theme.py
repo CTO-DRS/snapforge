@@ -150,6 +150,8 @@ ICON_MAP = {
     "md.pdf": "mdi6.file-pdf-box",
     "md.share": "mdi6.share-variant",
     "md.quick": "mdi6.bolt",
+    "md.swap_vertical": "mdi6.arrow-up-down",
+    "md.translate": "mdi6.translate",
 }
 
 

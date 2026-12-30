@@ -35,6 +35,7 @@ class CapturePage(QWidget):
     recordRequested = Signal()
     pinRequested = Signal()
     pasteRequested = Signal()
+    scrollRequested = Signal()
     recentOpened = Signal(str)
 
     def __init__(self):
@@ -85,6 +86,8 @@ class CapturePage(QWidget):
              self.recordRequested),
             (icon("md.pin"), tr("capture.pin"),
              tr("capture.pin.desc"), "—", self.pinRequested),
+            (icon("md.swap_vertical"), tr("capture.scroll"),
+             tr("capture.scroll.desc"), "—", self.scrollRequested),
         ]
         for i, (ic, title, sub, hotkey, sig) in enumerate(cards):
             f = _card()
@@ -432,6 +435,22 @@ class SettingsPage(QWidget):
         orow.addWidget(self.ocr_combo)
         orow.addStretch(1)
         v.addLayout(orow)
+        hrow = QHBoxLayout()
+        hrow.addWidget(QLabel(tr("settings.share_host")))
+        self.host_combo = QComboBox()
+        for label, data in ((tr("host.tmpfiles"), "tmpfiles"),
+                            (tr("host.0x0"), "0x0"),
+                            (tr("host.catbox"), "catbox")):
+            self.host_combo.addItem(label, data)
+        self.host_combo.setCurrentIndex(
+            {"tmpfiles": 0, "0x0": 1, "catbox": 2}.get(
+                s.get("share_host", "tmpfiles"), 0))
+        self.host_combo.currentIndexChanged.connect(
+            lambda: get_settings().set("share_host",
+                                       self.host_combo.currentData()))
+        hrow.addWidget(self.host_combo)
+        hrow.addStretch(1)
+        v.addLayout(hrow)
         lay.addWidget(f)
 
         # ---- watermark ----

@@ -167,7 +167,7 @@ def qimage_to_bgr(img: QImage) -> np.ndarray:
     h, bpl = img.height(), img.bytesPerLine()
     arr = np.frombuffer(img.constBits(), dtype=np.uint8)
     arr = arr.reshape(h, bpl)[:, : img.width() * 3]
-    return np.ascontiguousarray(arr.reshape(h, img.width(), 3))
+    return np.array(arr.reshape(h, img.width(), 3))  # copy: safe lifetime
 
 
 def video_has_audio(path) -> bool:

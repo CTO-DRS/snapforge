@@ -19,7 +19,8 @@ def _to_rgb(img: QImage) -> np.ndarray:
     h, w = conv.height(), conv.width()
     bpl = conv.bytesPerLine()
     arr = np.frombuffer(conv.constBits(), np.uint8).reshape(h, bpl)
-    return np.ascontiguousarray(arr[:, : w * 3].reshape(h, w, 3))
+    # np.array copies — a view would dangle once `conv` is collected
+    return np.array(arr[:, : w * 3].reshape(h, w, 3))
 
 
 def _from_rgb(arr: np.ndarray) -> QImage:

@@ -28,6 +28,7 @@ DEFAULTS = {
     "wm_corner": "br",             # br | bl | tr | tl
     "wm_opacity": 50,              # percent
     "gallery_sort": "newest",      # newest | name | size
+    "share_host": "tmpfiles",      # tmpfiles | 0x0 | catbox
     "rec_webcam": False,
     "rec_webcam_size": "medium",   # small | medium | large
     "rec_webcam_pos": "br",        # br | bl | tr | tl
