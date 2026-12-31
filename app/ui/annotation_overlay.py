@@ -27,6 +27,7 @@ TOOLS = [
     ("rect", "md.crop_square", "tool.rect.hint"),
     ("ellipse", "md.radio_button_unchecked", "tool.ellipse.hint"),
     ("text", "md.text_format", "tool.text.hint"),
+    ("stamp", "md.photo_camera", "tool.stamp.hint"),
 ]
 HL_ALPHA = 110
 
@@ -239,11 +240,32 @@ class AnnotationOverlay(QWidget):
             pos = e.position().toPoint()
             if self._tool == "text":
                 self._open_text_editor(pos)
+            elif self._tool == "stamp":
+                self._pick_stamp(pos)
             else:
                 self._start_stroke(pos)
         elif e.button() == Qt.RightButton:
             self.undo()
         e.accept()
+
+    def _pick_stamp(self, pos):
+        """Place an image sticker under the click point (scaled to 25% of
+        the region width)."""
+        from PySide6.QtWidgets import QFileDialog
+        from PySide6.QtGui import QImage
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("tool.stamp"), str(QApplication.applicationDirPath()),
+            "Images (*.png *.jpg *.jpeg *.webp *.bmp)")
+        if not path:
+            return
+        img = QImage(path)
+        if img.isNull():
+            return
+        target_w = max(64, int(self.width() * 0.25))
+        if img.width() > target_w:
+            img = img.scaledToWidth(target_w, Qt.SmoothTransformation)
+        self._items.append({"t": "stamp", "p": pos, "img": img})
+        self.update()
 
     def mouseMoveEvent(self, e):
         if self._current is not None and e.buttons() & Qt.LeftButton:
@@ -317,6 +339,8 @@ class AnnotationOverlay(QWidget):
                 p.drawLine(a["p1"], a["p2"])
                 if t == "arrow":
                     self._arrow_head(p, a["p1"], a["p2"], 6 + a["w"] * 1.5)
+            elif t == "stamp":
+                p.drawImage(a["p"], a["img"])
             elif t == "text":
                 f = QFont()
                 f.setPixelSize(max(16, 14 + a["w"] * 2))

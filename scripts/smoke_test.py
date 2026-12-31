@@ -773,6 +773,80 @@ def main():
     app.processEvents()
     print("    -> text grab clipboard flow OK")
 
+    print("== editor select/move/delete ==")
+    import copy as _copy
+    from PySide6.QtCore import QPointF as _QPF
+    from PySide6.QtCore import Qt as _Qtc
+    from PySide6.QtGui import QMouseEvent as _QME
+    from PySide6.QtCore import QEvent as _QEvent
+    ed4 = EditorWindow(test_img)
+    c4 = ed4.canvas
+    c4._commit({"t": "pen", "pts": [(20, 20), (60, 30)],
+                "c": "#ff0000", "w": 4})
+    c4._commit({"t": "rect", "r": (100, 100, 160, 100),
+                "c": "#22c3ae", "w": 3, "f": True})
+    c4._commit({"t": "text", "p": (280, 60), "s": "مرحبا",
+                "c": "#ffffff", "size": 22})
+    assert len(c4.annos) == 3
+    ed4.set_tool("select")
+    assert c4.win.tool == "select"
+    # hit test: center of rect -> index 1; text -> 2; pen tip -> 0
+    assert c4._hit_item(_QPF(180, 150)) == 1
+    assert c4._hit_item(_QPF(300, 70)) == 2
+    assert c4._hit_item(_QPF(20, 20)) == 0
+    assert c4._hit_item(_QPF(500, 380)) is None
+    # press + move the rect by (50, 30)
+    c4._selected = 1
+    c4._move_start = _QPF(180, 150)
+    c4._move_orig = _copy.deepcopy(c4.annos[1])
+    c4._moved = False
+    ev_move = _QME(_QEvent.MouseMove, _QPF(230, 180), _QPF(230, 180),
+                   _Qtc.LeftButton, _Qtc.LeftButton, _Qtc.NoModifier)
+    c4.mouseMoveEvent(ev_move)
+    r_moved = c4.annos[1]["r"]
+    # the widget (230,180) maps through the fit transform to scene coords —
+    # expected rect = orig + (scene delta) exactly as the handler computes it
+    p2s = c4.mapToScene(_QPF(230, 180).toPoint())
+    exp_x = 100 + (p2s.x() - 180)
+    exp_y = 100 + (p2s.y() - 150)
+    assert abs(r_moved[0] - exp_x) < 1e-6 and abs(r_moved[1] - exp_y) < 1e-6, \
+        (r_moved, exp_x, exp_y)
+    assert r_moved[2] == 160 and r_moved[3] == 100, "size must not change"
+    assert len(c4._undo) == 4, "3 commits + 1 move-push expected"
+    # delete via key handler path
+    c4._delete_selected()
+    assert len(c4.annos) == 2 and c4._selected is None
+    c4.undo()
+    assert len(c4.annos) == 3, "undo restores deleted item"
+    c4._dirty = False
+    ed4.close()
+    app.processEvents()
+    print("    -> select/move/delete + undo OK")
+
+    print("== recording stamp tool ==")
+    ao3 = _AO()
+    ao3.show_for_rect(_QRect(0, 0, 800, 500))
+    app.processEvents()
+    assert ao3._tool_buttons["stamp"] is not None
+    from PySide6.QtGui import QImage as _QImg
+    _stamp_img = _QImg("/tmp/render/editor_export.png")
+    assert not _stamp_img.isNull()
+    ao3._items.append({"t": "stamp", "p": _QP(120, 90), "img": _stamp_img})
+    shot3 = QImage(800, 500, QImage.Format.Format_ARGB32)
+    shot3.fill(0)
+    p11 = QPainter(shot3)
+    ao3.render(p11, _QP(0, 0))
+    p11.end()
+    import numpy as _np6
+    arr11 = _np6.frombuffer(shot3.constBits(), _np6.uint8).reshape(
+        500, shot3.bytesPerLine())
+    assert arr11.max() > 0, "stamp not painted"
+    ao3.undo()
+    assert len(ao3._items) == 0
+    ao3.exit_mode()
+    ao3.deleteLater()
+    print("    -> recording stamp tool OK")
+
     print("== video annotation overlay ==")
     from app.ui.video_editor import VideoEditorWindow as _VE2
     _ve = _VE2(_res.path)

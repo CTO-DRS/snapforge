@@ -152,6 +152,7 @@ ICON_MAP = {
     "md.quick": "mdi6.bolt",
     "md.swap_vertical": "mdi6.arrow-up-down",
     "md.translate": "mdi6.translate",
+    "md.select": "mdi6.cursor-default-pointer",
 }
 
 

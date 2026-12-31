@@ -219,6 +219,14 @@ _STRINGS = {
     "tool.crop": ("Crop", "قص"),
     "tool.crop.hint": ("Crop — drag a rectangle, then Apply",
                        "قص — اسحب مستطيلًا ثم طبّق"),
+    "tool.select": ("Select / Move", "تحديد وتحريك"),
+    "tool.select.hint": ("Select & move — drag an item, Del removes it, "
+                         "right-click deletes under cursor, Esc deselects",
+                         "تحديد وتحريك — اسحب العنصر، Del يحذفه، النقر "
+                         "الأيمن يحذف تحت المؤشر، Esc يلغي التحديد"),
+    "tool.stamp": ("Sticker (image)", "صورة ملصقة"),
+    "tool.stamp.hint": ("Sticker — click to place an image on screen",
+                        "صورة ملصقة — انقر لوضع صورة على الشاشة"),
     "editor.undo": ("Undo (Ctrl+Z)", "تراجع (Ctrl+Z)"),
     "editor.redo": ("Redo (Ctrl+Y)", "إعادة (Ctrl+Y)"),
     "editor.rotate_l": ("Rotate left", "تدوير يسارًا"),

@@ -39,6 +39,7 @@ TOOLS = [
     ("num", "md.looks_one", "tool.num.hint"),
     ("blur", "md.blur_on", "tool.blur.hint"),
     ("pixel", "md.grid_on", "tool.pixel.hint"),
+    ("select", "md.select", "tool.select.hint"),
     ("crop", "md.crop_free", "tool.crop.hint"),
 ]
 
@@ -89,6 +90,11 @@ class Canvas(QGraphicsView):
         self._crop_btns = None
         self._crop_dragging = False
         self._dirty = False
+        # select-tool state
+        self._selected: int | None = None
+        self._move_start: QPointF | None = None
+        self._move_orig = None
+        self._moved = False
 
     # ---------- model ----------
     def set_base(self, img: QImage):
@@ -172,6 +178,14 @@ class Canvas(QGraphicsView):
             item = self._scene.addRect(r, QPen(QColor("#22c3ae"), 2, Qt.DashLine))
             item.setZValue(2)
             self._show_crop_buttons()
+        if self.win.tool == "select" and self._selected is not None \
+                and self._selected < len(self.annos):
+            bb = self._item_bbox(self.annos[self._selected])
+            if bb is not None:
+                hi = self._scene.addRect(
+                    bb.adjusted(-4, -4, 4, 4),
+                    QPen(QColor("#3aa0ff"), 2, Qt.DashLine))
+                hi.setZValue(3)
         self._scene.setSceneRect(QRectF(0, 0, self.base.width(), self.base.height()))
         self.win.sync_status()
 
@@ -267,6 +281,97 @@ class Canvas(QGraphicsView):
         f.setBold(True)
         return f
 
+    # ---------- select tool ----------
+    def _item_bbox(self, a) -> QRectF | None:
+        """Axis-aligned bounding box of an annotation (scene coords)."""
+        t = a.get("t")
+        if t in ("pen", "marker"):
+            xs = [p[0] for p in a["pts"]]
+            ys = [p[1] for p in a["pts"]]
+            if not xs:
+                return None
+            pad = a.get("w", 4) * 2
+            return QRectF(min(xs) - pad, min(ys) - pad,
+                          max(xs) - min(xs) + 2 * pad,
+                          max(ys) - min(ys) + 2 * pad)
+        if t in ("line", "arrow"):
+            p1, p2 = QPointF(*a["p1"]), QPointF(*a["p2"])
+            return QRectF(p1, p2).normalized().adjusted(
+                -8, -8, 8, 8)
+        if t in ("rect", "ellipse", "blur", "pixel"):
+            r = QRectF(*a["r"])
+            return r
+        if t == "text":
+            size = a.get("size", 24)
+            w = max(40.0, len(a["s"]) * size * 0.62)
+            return QRectF(a["p"][0], a["p"][1] - size, w, size * 1.5)
+        if t == "num":
+            return QRectF(a["p"][0] - 16, a["p"][1] - 16, 32, 32)
+        return None
+
+    def _hit_item(self, p: QPointF) -> int | None:
+        """Topmost annotation under scene point p (select tool)."""
+        for i in range(len(self.annos) - 1, -1, -1):
+            a = self.annos[i]
+            t = a.get("t")
+            if t in ("pen", "marker"):
+                thresh = max(8, a.get("w", 4) * 2)
+                pts = [QPointF(*pt) for pt in a["pts"]]
+                for j in range(len(pts)):
+                    if (pts[j] - p).manhattanLength() < thresh:
+                        return i
+                for j in range(1, len(pts)):
+                    if self._dist_to_segment(p, pts[j - 1], pts[j]) < thresh:
+                        return i
+                continue
+            if t in ("line", "arrow"):
+                if self._dist_to_segment(p, QPointF(*a["p1"]),
+                                         QPointF(*a["p2"])) < max(8, a["w"] * 2):
+                    return i
+                continue
+            bb = self._item_bbox(a)
+            if bb is not None and bb.contains(p):
+                return i
+        return None
+
+    @staticmethod
+    def _dist_to_segment(p, a, b) -> float:
+        import math
+        ax, ay = a.x(), a.y()
+        bx, by = b.x(), b.y()
+        dx, dy = bx - ax, by - ay
+        if dx == dy == 0:
+            return math.hypot(p.x() - ax, p.y() - ay)
+        tt = max(0.0, min(1.0, ((p.x() - ax) * dx + (p.y() - ay) * dy)
+                          / (dx * dx + dy * dy)))
+        return math.hypot(p.x() - (ax + tt * dx), p.y() - (ay + tt * dy))
+
+    def _move_anno(self, a, dx, dy):
+        """Return a copy of annotation `a` shifted by (dx, dy)."""
+        import copy as _copy
+        out = _copy.deepcopy(a)
+        t = out["t"]
+        if t in ("pen", "marker"):
+            out["pts"] = [(x + dx, y + dy) for x, y in out["pts"]]
+        elif t in ("line", "arrow"):
+            out["p1"] = (out["p1"][0] + dx, out["p1"][1] + dy)
+            out["p2"] = (out["p2"][0] + dx, out["p2"][1] + dy)
+        elif t in ("rect", "ellipse", "blur", "pixel"):
+            r = out["r"]
+            out["r"] = (r[0] + dx, r[1] + dy, r[2], r[3])
+        elif t in ("text", "num"):
+            out["p"] = (out["p"][0] + dx, out["p"][1] + dy)
+        return out
+
+    def _delete_selected(self):
+        if self._selected is None or self._selected >= len(self.annos):
+            return
+        self.push_undo()
+        self._dirty = True
+        del self.annos[self._selected]
+        self._selected = None
+        self.rebuild()
+
     # ---------- interaction ----------
     def _scene_pos(self, e) -> QPointF:
         p = self.mapToScene(e.position().toPoint())
@@ -276,7 +381,19 @@ class Canvas(QGraphicsView):
         return p
 
     def mousePressEvent(self, e):
-        if e.button() != Qt.LeftButton or self.base is None:
+        if self.base is None:
+            super().mousePressEvent(e)
+            return
+        if e.button() == Qt.RightButton and self.win.tool == "select":
+            # right-click deletes the item under the cursor (or selection)
+            hit = self._hit_item(self._scene_pos(e))
+            target = hit if hit is not None else self._selected
+            if target is not None:
+                self._selected = target
+                self._delete_selected()
+            e.accept()
+            return
+        if e.button() != Qt.LeftButton:
             super().mousePressEvent(e)
             return
         tool = self.win.tool
@@ -305,9 +422,34 @@ class Canvas(QGraphicsView):
             self._cancel_crop_btns()
             self.crop_rect = QRect(p.toPoint(), p.toPoint())
             self.rebuild()
+        elif tool == "select":
+            hit = self._hit_item(p)
+            self._selected = hit
+            self._move_start = p if hit is not None else None
+            self._move_orig = (copy.deepcopy(self.annos[hit])
+                               if hit is not None else None)
+            self._moved = False
+            self.rebuild()
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
+        if self.win.tool == "select" and self._move_start is not None \
+                and self._selected is not None \
+                and self._selected < len(self.annos) \
+                and e.buttons() & Qt.LeftButton:
+            p = self._scene_pos(e)
+            dx = p.x() - self._move_start.x()
+            dy = p.y() - self._move_start.y()
+            if not self._moved and (abs(dx) > 2 or abs(dy) > 2):
+                self.push_undo()   # state before the move
+                self._moved = True
+            if self._moved:
+                self.annos[self._selected] = self._move_anno(
+                    self._move_orig, dx, dy)
+                self._dirty = True
+                self.rebuild()
+            super().mouseMoveEvent(e)
+            return
         if self._drawing and self.base is not None:
             p = self._scene_pos(e)
             t = self._drawing["t"]
@@ -398,6 +540,16 @@ class Canvas(QGraphicsView):
         if e.key() == Qt.Key_Escape and self._editing_text is not None:
             self._finalize_text()
             return
+        if self.win.tool == "select":
+            if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+                self._delete_selected()
+                e.accept()
+                return
+            if e.key() == Qt.Key_Escape and self._selected is not None:
+                self._selected = None
+                self.rebuild()
+                e.accept()
+                return
         super().keyPressEvent(e)
 
     # ---------- crop ----------
@@ -897,7 +1049,11 @@ class EditorWindow(QMainWindow):
         self.tool = key
         for k, a in self._tool_actions.items():
             a.setChecked(k == key)
-        self.canvas.setCursor(Qt.CrossCursor)
+        self.canvas.setCursor(Qt.ArrowCursor if key == "select"
+                              else Qt.CrossCursor)
+        if key != "select" and self.canvas._selected is not None:
+            self.canvas._selected = None
+            self.canvas.rebuild()
         self.sync_status()
 
     def set_color(self, hexc):
